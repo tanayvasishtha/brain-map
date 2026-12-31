@@ -19,6 +19,8 @@
 
 #include "doomgeneric.h"
 #include "i_video.h"
+#include "r_state.h"
+#include "w_wad.h"
 #include "shared.h"
 
 #define TICS_PER_SECOND 35
@@ -66,6 +68,66 @@ static void share(void) {
     close(pagemap);
 }
 
+/* ---- who owns which page ---- */
+
+static volatile sig_atomic_t asked;
+static void ask(int signal) { (void)signal; asked = 1; }
+
+static void pages_of(FILE *out, const char *who, const char *process) {
+    char path[64], line[512];
+    snprintf(path, sizeof path, "/proc/%s/maps", process);
+    FILE *maps = fopen(path, "r");
+    snprintf(path, sizeof path, "/proc/%s/pagemap", process);
+    int pagemap = open(path, O_RDONLY);
+    while (maps && pagemap >= 0 && fgets(line, sizeof line, maps)) {
+        unsigned long from, to;
+        char name[256] = "";
+        if (sscanf(line, "%lx-%lx %*s %*s %*s %*s %255s", &from, &to, name) < 2 || from >> 47) continue;
+        for (unsigned long at = from; at < to; at += BM_PAGE) {
+            uint64_t page = physical(pagemap, (void *)at);
+            if (page) fprintf(out, "page %llu %lu %s %s\n", (unsigned long long)page / BM_PAGE, at, who, *name ? name : "-");
+        }
+    }
+    if (maps) fclose(maps);
+    if (pagemap >= 0) close(pagemap);
+}
+
+static void thing(FILE *out, const void *at, size_t size, const char *kind, const char *name) {
+    if (at && size) fprintf(out, "thing %lu %zu %s %.8s\n", (unsigned long)at, size, kind, name);
+}
+
+/* What this machine's memory holds, for the page that shows the damage. Written
+ * into a pipe between two frames, so that it leaves next to nothing behind. */
+static void tell(void) {
+    FILE *out = fopen("/held", "w");
+    if (!out) return;
+    char parent[16];
+    snprintf(parent, sizeof parent, "%d", getppid());
+    pages_of(out, "game", "self");
+    pages_of(out, "watcher", parent);
+    int sprites = W_CheckNumForName("S_START"), sprites_end = W_CheckNumForName("S_END");
+    int flats = W_CheckNumForName("F_START"), flats_end = W_CheckNumForName("F_END");
+    int patches = W_CheckNumForName("P_START"), patches_end = W_CheckNumForName("P_END");
+    for (int i = 0; i < (int)numlumps; i++) {
+        const char *kind = i > sprites && i < sprites_end ? "sprite" : i > flats && i < flats_end ? "floor"
+                         : i > patches && i < patches_end ? "wall" : "lump";
+        thing(out, lumpinfo[i].cache, (size_t)lumpinfo[i].size, kind, lumpinfo[i].name);
+    }
+    thing(out, vertexes, numvertexes * sizeof *vertexes, "level", "corners");
+    thing(out, segs, numsegs * sizeof *segs, "level", "walls");
+    thing(out, sectors, numsectors * sizeof *sectors, "level", "rooms");
+    thing(out, subsectors, numsubsectors * sizeof *subsectors, "level", "areas");
+    thing(out, nodes, numnodes * sizeof *nodes, "level", "tree");
+    thing(out, lines, numlines * sizeof *lines, "level", "lines");
+    thing(out, sides, numsides * sizeof *sides, "level", "sides");
+    int flags = open("/proc/kpageflags", O_RDONLY);
+    uint64_t flag;
+    for (unsigned long page = 0; flags >= 0 && read(flags, &flag, sizeof flag) == sizeof flag; page++)
+        fprintf(out, "flags %lu %llx\n", page, (unsigned long long)flag);
+    if (flags >= 0) close(flags);
+    fclose(out);
+}
+
 void DG_Init(void) { clock_gettime(CLOCK_MONOTONIC, &next_frame); }
 
 void DG_DrawFrame(void) {
@@ -88,6 +150,7 @@ void DG_DrawFrame(void) {
         if ((long)status->ended >= dump_frames) { fclose(dump); _exit(0); }
         return;
     }
+    if (asked) { asked = 0; tell(); }
     next_frame.tv_nsec += 1000000000L / TICS_PER_SECOND;
     if (next_frame.tv_nsec >= 1000000000L) { next_frame.tv_nsec -= 1000000000L; next_frame.tv_sec++; }
     clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &next_frame, NULL);
@@ -154,6 +217,8 @@ int main(int count, char **values) {
         close(said[0]);
         close(said[1]);
         setvbuf(stdout, NULL, _IOLBF, 0);
+        signal(SIGUSR1, ask);
+        signal(SIGPIPE, SIG_IGN);
         play(values[1]);
     }
     close(said[1]);

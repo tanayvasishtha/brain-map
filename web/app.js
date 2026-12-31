@@ -4,7 +4,7 @@ const TICS_PER_SECOND = 35;
 const CALM_S = 0.9; // the captured instant, whole, before the damage
 const HOLD_S = 2.2; // the wall rests on the damage before it plays again
 const LIVE_FROM = 110; // a tile this wide plays its own recording
-const MOST_LIVE = 48;
+const MOST_LIVE = 32; // each recording takes 4.5 MB once unpacked
 const NIGHT = "#0d0f22";
 const DIM = 0.16; // the screens a filter leaves out
 
@@ -13,7 +13,7 @@ const OUTCOMES = {
   picture: { label: "Glitched", mark: "#ff7a1a", tint: ramp([[122, 46, 0], [255, 190, 110]]), verdict: (row) => `The game glitched ${after(row)} and kept playing.` },
   game: { label: "Game died", mark: "#ee2f78", tint: ramp([[112, 6, 52], [255, 140, 184]]), verdict: (row) => `The game died ${lived(row.frame)}. Linux kept running.` },
   linux: { label: "Linux died", mark: "#59c9ff", tint: ramp([[10, 78, 128], [206, 243, 255]]), verdict: (row) => `Linux died ${lived(row.heart)}.` },
-  machine: { label: "Machine stopped", mark: "#ffc83d", tint: ramp([[118, 78, 0], [255, 224, 120]]), verdict: () => "The whole machine stopped." },
+  machine: { label: "Machine stopped", mark: "#ffc83d", tint: ramp([[118, 78, 0], [255, 224, 120]]), verdict: (row) => `The whole machine stopped ${lived(row.heart)}.` },
 };
 const QUIET = ramp([[13, 15, 34], [138, 147, 205]]);
 const SIGNALS = { 4: "Illegal instruction", 6: "Aborted", 7: "Bus error", 8: "Division by zero", 11: "Segmentation fault" };
@@ -23,7 +23,7 @@ const canvas = $("wall");
 const pen = canvas.getContext("2d", { alpha: false });
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-let folder, page, control, tics, sheet;
+let folder, page, control, tics, sheet, byMoment;
 let columns = 1;
 let marked = null; // the tile under the pointer or the keyboard
 let open = null; // the tile that fills the view
@@ -34,7 +34,7 @@ let began = performance.now();
 let drawn = null;
 const view = { x: 0, y: 0, width: 100 }; // the wall's left, top and one tile's width, in CSS pixels
 let flight = null;
-const live = new Map(); // tile -> { clip, screen, used }
+const live = new Map(); // tile -> { clip, last, screen, used, failed }
 const calmScreen = screen();
 const trueScreen = screen();
 
@@ -92,17 +92,26 @@ function zoom(factor, x, y) {
   view.x = x - ((x - view.x) * width) / view.width;
   view.y = y - ((y - view.y) * width) / view.width;
   view.width = width;
+  keepInSight();
+}
+
+// The wall can be dragged, and never out of the window.
+function keepInSight() {
+  const between = (value, size, room) => Math.min(room / 2, Math.max(room / 2 - size, value));
+  view.x = between(view.x, view.width * columns, canvas.clientWidth);
+  view.y = between(view.y, tileHeight() * rows(), canvas.clientHeight);
   drawn = null;
 }
 
 // ---- the picture
 
 // A copy looks like the undamaged one until its own moment comes.
-function broken(row, step) {
-  if (row.outcome === "same") return false;
-  const moment = row.outcome === "picture" ? row.differs - tics[0] : (row.outcome === "linux" ? row.heart : row.frame) * TICS_PER_SECOND / 1000;
-  return step >= moment;
+function momentOf(row) {
+  if (row.outcome === "same") return Infinity;
+  if (row.outcome === "picture") return row.differs - tics[0];
+  return ((row.outcome === "game" ? row.frame : row.heart) * TICS_PER_SECOND) / 1000;
 }
+const broken = (row, step) => step >= row.moment;
 
 function visible() {
   const height = tileHeight();
@@ -117,13 +126,17 @@ function visible() {
 function want(index) {
   const row = page.blocks[index];
   if (row.outcome === "same" || live.has(index)) return;
-  const entry = { clip: null, screen: screen(), used: performance.now() };
+  const entry = { clip: null, last: [], screen: screen(), used: performance.now(), failed: false };
   live.set(index, entry);
   loadClip(`${folder}/clips/${row.block}.gz`, control).then((clip) => {
     entry.clip = clip;
     entry.last = [...clip.keys()].sort((one, other) => one - other);
+    if (index === open) began = performance.now(); // it plays from its start, however slow the network was
     drawn = null;
-  }, () => live.delete(index));
+  }, () => {
+    entry.failed = true; // asked for once, and not again on every frame
+    if (index === open) $("verdict").textContent += " Its recording did not load.";
+  });
   if (live.size > MOST_LIVE) {
     const [oldest] = [...live].filter(([other]) => other !== open).sort(([, one], [, other]) => one.used - other.used)[0];
     live.delete(oldest);
@@ -150,8 +163,34 @@ function drawStrip(width, height, edges, gap) {
   }
 }
 
+// The broken screens of the far wall. They do not move, so each is drawn once, when its
+// moment comes, and the whole layer again only when the view or the filter changes.
+const ruins = new OffscreenCanvas(1, 1);
+const drawnRuins = { key: "", count: 0 };
+function drawRuins(width, height, step, box) {
+  const key = [width, height, view.x, view.y, view.width, columns, only].join();
+  const ink = ruins.getContext("2d");
+  const next = byMoment[drawnRuins.count - 1];
+  if (drawnRuins.key !== key || (next && next.moment > step)) {
+    if (ruins.width !== width || ruins.height !== height) Object.assign(ruins, { width, height });
+    else ink.clearRect(0, 0, width, height);
+    Object.assign(drawnRuins, { key, count: 0 });
+    ink.imageSmoothingQuality = "medium";
+  }
+  while (drawnRuins.count < byMoment.length && byMoment[drawnRuins.count].moment <= step) {
+    const row = byMoment[drawnRuins.count++];
+    const [x, y, w, h] = box(row.index);
+    if (x > width || y > height || x + w < 0 || y + h < 0) continue;
+    ink.globalAlpha = 1;
+    ink.fillStyle = NIGHT;
+    ink.fillRect(x, y, w, h);
+    ink.globalAlpha = only && only !== row.outcome ? DIM : 1;
+    ink.drawImage(sheet.sheet, ...row.place, x, y, w, h);
+  }
+}
+
 function paint(step) {
-  const scale = devicePixelRatio;
+  const scale = Math.min(2, devicePixelRatio); // more pixels than this cost time and show nothing
   const [wide, high] = [Math.round(canvas.clientWidth * scale), Math.round(canvas.clientHeight * scale)];
   if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
   pen.setTransform(1, 0, 0, 1, 0, 0);
@@ -169,7 +208,13 @@ function paint(step) {
   const height = tileHeight();
   const across = (column) => [Math.round((view.x + column * view.width) * scale), Math.round((view.x + (column + 1) * view.width) * scale)];
   const down = (row) => [Math.round((view.y + row * height) * scale), Math.round((view.y + (row + 1) * height) * scale)];
-  const far = view.width < LIVE_FROM && view.x >= 0;
+  // Edges are rounded one by one, so that no seam opens between tiles.
+  const box = (index) => {
+    const [x, right] = across(index % columns);
+    const [y, bottom] = down(Math.floor(index / columns));
+    return [x, y, right - x - gap, bottom - y - gap];
+  };
+  const far = view.width < LIVE_FROM && view.x >= 0 && open === null;
   if (far) {
     drawStrip(wide, Math.ceil(height * scale) - gap, across, gap);
     pen.globalAlpha = only && only !== "same" ? DIM : 1;
@@ -179,21 +224,15 @@ function paint(step) {
       const end = across(count - 1)[1];
       pen.drawImage(strip, 0, 0, end, bottom - top - gap, 0, top, end, bottom - top - gap);
     }
+    pen.globalAlpha = 1;
+    drawRuins(wide, high, step, box);
+    pen.drawImage(ruins, 0, 0);
   }
-  for (const index of tiles) {
+  for (const index of far ? [] : tiles) {
     const row = page.blocks[index];
     const calmNow = index !== open && !broken(row, step);
-    if (far && calmNow && index !== marked && (row.outcome === "same" || !only)) continue;
-    // Edges are rounded one by one, so that no seam opens between tiles.
-    const [x, right] = across(index % columns);
-    const [y, bottom] = down(Math.floor(index / columns));
-    const w = right - x - gap;
-    const h = bottom - y - gap;
-    if (far) {
-      pen.globalAlpha = 1;
-      pen.fillStyle = NIGHT;
-      pen.fillRect(x, y, w, h);
-    }
+    const [x, y, w, h] = box(index);
+    if (live.has(index)) live.get(index).used = performance.now();
     pen.globalAlpha = only && only !== row.outcome && index !== open ? DIM : 1;
     if (index === open) {
       const entry = live.get(index);
@@ -208,7 +247,6 @@ function paint(step) {
       const entry = near ? live.get(index) : null;
       const frame = entry?.clip && frameAt(entry, tic);
       if (frame) {
-        entry.used = performance.now();
         draw(entry.screen, frame, row.outcome === "picture" ? null : OUTCOMES[row.outcome].tint); // a glitch is worth its true colours
         pen.drawImage(entry.screen.canvas, x, y, w, h);
       } else {
@@ -216,21 +254,23 @@ function paint(step) {
       }
     }
     if (near) want(index);
-    if (index === marked && index !== open) {
-      const line = Math.max(2, Math.round(2.5 * scale));
-      pen.globalAlpha = 1;
-      pen.lineWidth = line;
-      pen.strokeStyle = "#fff";
-      pen.strokeRect(x - line / 2, y - line / 2, w + line, h + line);
-    }
   }
   pen.globalAlpha = 1;
+  if (marked !== null && marked !== open) {
+    const [x, y, w, h] = box(marked);
+    const line = Math.max(2, Math.round(2.5 * scale));
+    pen.lineWidth = line;
+    pen.strokeStyle = "#fff";
+    pen.strokeRect(x - line / 2, y - line / 2, w + line, h + line);
+  }
 }
 
 function tick(now) {
   const moved = moveCamera(now);
   const last = tics.length - 1;
   let step = Math.max(-1, Math.floor(((now - began) / 1000 - CALM_S) * TICS_PER_SECOND));
+  const waiting = open !== null && live.get(open) && !live.get(open).clip && !live.get(open).failed;
+  if (waiting) step = -1;
   if (step > last + HOLD_S * TICS_PER_SECOND) {
     began = now;
     step = -1;
@@ -255,6 +295,7 @@ function show(index) {
   $("closeup").hidden = false;
   $("verdict").textContent = OUTCOMES[row.outcome].verdict(row);
   const facts = [[`${page.damage.toLocaleString("en")} bytes wrecked at`, `0x${row.at.toString(16).padStart(7, "0")}`]];
+  if (row.held) facts.unshift(["This page held", row.held]);
   if (row.signal) facts.push(["Killed by", SIGNALS[row.signal] ?? `Signal ${row.signal}`]);
   if (row.said && row.outcome === "game") facts.push(["Its last words", row.said]);
   $("facts").replaceChildren(...facts.flatMap((pair) => pair.map((text, part) => {
@@ -268,18 +309,30 @@ function show(index) {
   history.replaceState(null, "", `#${row.block}`);
 }
 
-function close() {
+function leave() {
   open = null;
-  if (document.activeElement !== canvas) marked = null; // the keyboard goes on from here, the mouse does not
-  began = performance.now();
-  fly(whole());
+  hold(false);
+  drawn = null;
   $("overview").hidden = false;
   $("closeup").hidden = true;
   history.replaceState(null, "", location.pathname + location.search);
 }
 
+function close() {
+  leave();
+  if (document.activeElement !== canvas) marked = null; // the keyboard goes on from here, the mouse does not
+  began = performance.now();
+  fly(whole());
+}
+
+function hold(held) {
+  unbroken = held;
+  $("unbroken").classList.toggle("held", held);
+  drawn = null;
+}
+
 function breakOne() {
-  const kinds = only && only !== "same" ? [only] : ["picture", "picture", "game", "linux"].filter((kind) => page.blocks.some((row) => row.outcome === kind));
+  const kinds = only && only !== "same" ? [only] : ["picture", "picture", "picture", "game", "linux"].filter((kind) => page.blocks.some((row) => row.outcome === kind));
   const kind = kinds[Math.floor(Math.random() * kinds.length)];
   const some = page.blocks.flatMap((row, index) => (row.outcome === kind && index !== open ? [index] : []));
   if (some.length) show(some[Math.floor(Math.random() * some.length)]);
@@ -319,7 +372,7 @@ function listen() {
       flight = null;
       view.x += here.x - before.x;
       view.y += here.y - before.y;
-      drawn = null;
+      keepInSight();
     }
     fingers.set(event.pointerId, here);
   };
@@ -339,11 +392,7 @@ function listen() {
     event.preventDefault();
     const { x, y } = at(event);
     zoom(Math.exp(-event.deltaY * 0.0016), x, y);
-    if (open !== null && view.width < closeTo(open).width * 0.6) {
-      open = null;
-      $("overview").hidden = false;
-      $("closeup").hidden = true;
-    }
+    if (open !== null && view.width < closeTo(open).width * 0.6) leave();
   }, { passive: false });
 
   addEventListener("keydown", (event) => {
@@ -367,15 +416,11 @@ function listen() {
     event.currentTarget.setAttribute("aria-pressed", String(difference));
     drawn = null;
   };
-  const hold = (held) => () => {
-    unbroken = held;
-    $("unbroken").classList.toggle("held", held);
-    drawn = null;
-  };
   const button = $("unbroken");
-  button.onpointerdown = hold(true);
-  button.onpointerup = button.onpointerleave = button.onpointercancel = button.onblur = button.onkeyup = hold(false);
-  button.onkeydown = (event) => (event.key === " " || event.key === "Enter") && hold(true)();
+  button.onpointerdown = () => hold(true);
+  button.onpointerup = button.onpointerleave = button.onpointercancel = button.onblur = button.onkeyup = () => hold(false);
+  button.onkeydown = (event) => (event.key === " " || event.key === "Enter") && hold(true);
+  button.oncontextmenu = (event) => event.preventDefault(); // a long press on a phone
   new ResizeObserver(() => {
     Object.assign(view, whole());
     if (open !== null) Object.assign(view, closeTo(open));
@@ -413,7 +458,7 @@ async function start() {
       break;
     }
   }
-  if (!page) throw new Error("no map");
+  if (!page) return void ($("intro").textContent = "There is no map here yet. Run runner/brainmap.py map to make one.");
   const changed = page.blocks.filter((row) => row.outcome !== "same");
   [control, sheet] = await Promise.all([
     loadClip(`${folder}/clips/control.gz`),
@@ -421,11 +466,14 @@ async function start() {
   ]);
   changed.forEach((row, index) => (row.place = sheet.places[index]));
   tics = [...control.keys()].sort((one, other) => one - other);
+  page.blocks.forEach((row, index) => Object.assign(row, { index, moment: momentOf(row) }));
+  byMoment = changed.sort((one, other) => one.moment - other.moment);
   const count = page.blocks.length.toLocaleString("en");
   $("intro").textContent = page.sample
     ? `Preview from a plain Linux process, not virtax. ${count} runs of one game, each with ${page.damage} bytes of its memory wrecked.`
     : `${count} copies of one running computer, taken at the same instant. In each, a different 4 KiB page of its memory is wrecked.`;
   legend();
+  $("break").disabled = false;
   Object.assign(view, whole());
   listen();
   began = performance.now();
@@ -441,5 +489,5 @@ async function start() {
 
 start().catch((error) => {
   console.error(error);
-  $("intro").textContent = "There is no map here yet. Run runner/brainmap.py map to make one.";
+  $("intro").textContent = "The wall did not load. Reload the page to try again.";
 });

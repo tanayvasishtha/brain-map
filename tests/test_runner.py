@@ -7,6 +7,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "runner"))
 import classify  # noqa: E402
 import clips  # noqa: E402
 import cluster  # noqa: E402
+import held  # noqa: E402
 
 TEXT = "job b3-1\nfirst 7\nlast_heart_ms 1990\nlast_frame_ms 1980\ngame_over 0\nsignal 0\ncode 0\nmessage 6261640a\nframe 8 aa\nframe 9 bb\ntouched 1,5\n"
 CONTROL = {8: "aa", 9: "bb"}
@@ -77,6 +78,41 @@ class Clips(unittest.TestCase):
         self.assertEqual(list(clips.frames(raw)), [4])
         with self.assertRaises(ValueError):
             clips.frames(raw[:-1])
+
+
+class Held(unittest.TestCase):
+    NM = "0000000000401000 0000000000001800 T R_DrawColumn\n0000000000572000 0000000000014c00 B visplanes\n"
+    IOMEM = "00100000-07ffffff : System RAM\n  01000000-01001fff : Kernel code\n  01002000-01002fff : Kernel data\n"
+    KALLSYMS = "ffffffff81000000 T _text\nffffffff81001000 T schedule\nffffffffc0000000 t other\t[module]\n"
+    TOLD = """page 5 4198400 game /guest
+page 6 5709824 game /guest
+page 7 9000960 game [heap]
+page 8 9400320 game [heap]
+page 9 4198400 watcher /guest
+page 5 4198400 watcher /guest
+thing 9001000 3000 sprite SHTGA0
+flags 5 0
+flags 6 0
+flags 7 0
+flags 8 0
+flags 9 0
+flags 10 400
+flags 11 80
+flags 4097 0
+flags 4098 0
+"""
+
+    def test_each_page_is_named_by_what_fills_most_of_it(self):
+        found = held.read(self.TOLD, self.NM, self.KALLSYMS, self.IOMEM)
+        self.assertEqual(found[5], ["game", "Doom's code: R_DrawColumn"])
+        self.assertEqual(found[6], ["game", "Doom's variable visplanes, the list of floors and ceilings to draw"])
+        self.assertEqual(found[7], ["game", "Picture of the shotgun, SHTGA0"])
+        self.assertEqual(found[8], ["game", "Doom's own memory"])
+        self.assertEqual(found[9][0], "other")
+        self.assertEqual(found[10], ["free", "Free memory"])
+        self.assertEqual(found[11], ["linux", "Linux's small records"])
+        self.assertEqual(found[4097], ["linux", "Linux's code: schedule"])
+        self.assertEqual(found[4098], ["linux", "Linux's own data"])
 
 
 class Cluster(unittest.TestCase):

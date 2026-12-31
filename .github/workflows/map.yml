@@ -5,7 +5,7 @@ on:
       what:
         description: gate runs samples, map runs every page in use
         type: choice
-        options: [gate, map]
+        options: [gate, map, map 60]
         default: gate
 permissions:
   contents: read

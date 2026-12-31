@@ -5,6 +5,8 @@
 <meta name="theme-color" content="#0d0f22">
 <title>Brain Map</title>
 <meta name="description" content="A wall of copies of one running computer. Each had a few bytes of its memory wrecked at the same instant.">
+<meta name="twitter:creator" content="@TanayVasishtha">
+<link rel="modulepreload" href="clips.js">
 <link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="style.css">
 
@@ -12,10 +14,13 @@
 
 <footer>
   <section id="overview">
-    <h1>Brain Map</h1>
+    <div id="title">
+      <h1>Brain Map</h1>
+      <a href="https://x.com/TanayVasishtha" target="_blank" rel="noopener">@TanayVasishtha</a>
+    </div>
     <p id="intro">Loading the wall</p>
     <div id="legend" role="group" aria-label="Light up one outcome"></div>
-    <button id="break" class="primary">Break one</button>
+    <button id="break" class="primary" disabled>Break one</button>
   </section>
 
   <section id="closeup" hidden>

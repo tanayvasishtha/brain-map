@@ -4,7 +4,7 @@
   brainmap.py start  GUEST WAD         boot the source, let the demo play, capture it
   brainmap.py gate                     the go or no-go test: 20 controls, then samples of
                                        pages at three sizes of damage, and unused pages
-  brainmap.py map                      damage every page the machine uses, once
+  brainmap.py map    [COUNT]           damage every page the machine uses, once, or a sample
   brainmap.py again  PAGE              one page again, from the same instant
 """
 from __future__ import annotations
@@ -16,12 +16,14 @@ import json
 import pathlib
 import random
 import statistics
+import subprocess
 import sys
 import time
 
 import classify
 import clips
 import cluster
+import held
 
 ROOT = pathlib.Path("/run/brainmap")
 MEMORY = 128 << 20
@@ -117,10 +119,15 @@ def start(guest: str, wad: str) -> dict:
     header = int(cluster.inside(source, "cat /said").split()[1], 16)
     if header == 0:
         sys.exit("the guest may not read physical addresses: it needs CAP_SYS_ADMIN")
+    names = [subprocess.run(["nm", "-S", guest], capture_output=True, text=True, check=True).stdout,
+             cluster.inside(source, "cat /proc/kallsyms || true"), cluster.inside(source, "cat /proc/iomem")]
+    cluster.inside(source, "mkfifo /held")
     time.sleep(WARM_UP_S)
+    # The game is the child of the process that watches it. It answers between two frames.
+    told = cluster.inside(source, "kill -USR1 $(pgrep -P $(pgrep -o guest)) && cat /held")
     point, disk = cluster.capture(source)
     cluster.remove(source)
-    return {"point": point, "disk": disk, "header": header}
+    return {"point": point, "disk": disk, "header": header, "held": held.read(told, *names)}
 
 
 def every(state: dict, blocks: list[int]) -> list[dict]:
@@ -159,6 +166,14 @@ def summary(results: list[dict]) -> dict:
     return counts
 
 
+def by_owner(state: dict, results: list[dict]) -> dict:
+    """The outcomes again, for the game's pages, Linux's and the rest."""
+    parts: dict[str, list[dict]] = {}
+    for one in results:
+        parts.setdefault(state["held"].get(str(one["block"]), ["unknown"])[0], []).append(one)
+    return {owner: summary(some) for owner, some in sorted(parts.items())}
+
+
 def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: list[int], out: pathlib.Path) -> None:
     (out / "clips").mkdir(parents=True, exist_ok=True)
     (out / "clips" / "control.gz").write_bytes(clips.pack(frames, {}))
@@ -169,9 +184,12 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             (out / "clips" / f"{one['block']}.gz").write_bytes(clips.pack(one["clip"], frames))
             last.append(clips.last(one["clip"], frames))
         signal, said = classify.cause(report)
+        owner, what = state["held"].get(str(one["block"]), ["", ""])
         rows.append({
             "block": one["block"],
             "at": spot(one["block"], state["damage"]),
+            "owner": owner,
+            "held": what,
             "outcome": one["outcome"],
             "differs": classify.first_difference(report, state["control"]),
             "first": report.first,
@@ -229,10 +247,14 @@ def main() -> None:
         if not same:
             sys.exit("gate: the controls are not identical")
         return
-    chosen = [int(page) for page in given.rest] if given.what == "again" else touched
+    chosen = touched
+    if given.what == "again":
+        chosen = [int(page) for page in given.rest]
+    elif given.rest:
+        chosen = sorted(random.Random(3).sample(touched, int(given.rest[0])))
     results = every(state, chosen)
     print(json.dumps(known | {
-        "outcomes": summary(results), "ran": len(results), "asked": len(chosen), "damage": state["damage"],
+        "outcomes": summary(results), "by_owner": by_owner(state, results), "ran": len(results), "asked": len(chosen), "damage": state["damage"],
         "median_seconds_each": round(statistics.median(one["seconds"] for one in results), 2),
         "total_seconds": round(time.monotonic() - began),
     }, indent=2), flush=True)

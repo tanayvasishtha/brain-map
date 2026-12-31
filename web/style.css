@@ -35,6 +35,8 @@ footer { background: var(--paper); padding: 0 clamp(1rem, 2vw, 2rem); }
 footer section { display: flex; align-items: center; gap: clamp(1rem, 2.4vw, 2.5rem); min-height: 6.5rem; }
 
 h1 { font-size: 2.75rem; font-weight: 700; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; }
+#title a { display: inline-block; padding: 0.35rem 0 0.25rem; color: var(--soft); font-weight: 600; text-decoration: none; }
+#title a:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 0.2em; }
 #intro { max-width: 27em; color: var(--soft); text-wrap: pretty; }
 
 button { font: inherit; font-weight: 600; color: inherit; background: none; border: 0; min-height: 44px; cursor: pointer; white-space: nowrap; }
@@ -42,6 +44,7 @@ button:active { transform: scale(0.97); }
 :focus-visible { outline: 3px solid #ff7a1a; outline-offset: 2px; }
 .primary { background: var(--ink); color: #fff; padding: 0 1.5rem; min-height: 52px; border-radius: 5px; margin-left: auto; }
 .primary:hover { background: #2b2f55; }
+.primary:disabled { opacity: 0.35; cursor: default; }
 
 #legend { display: flex; margin-left: auto; }
 #legend + .primary { margin-left: 0; }

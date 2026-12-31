@@ -34,6 +34,7 @@ PAGE = 4096
 RUN_MS = 2000
 WARM_UP_S = 14  # well past the screen wipe, with monsters on screen
 AT_ONCE = 6
+GIVE_UP = 60  # copies lost in a row: the server is not well, and asking on will not help
 
 serial = itertools.count(int(time.time() * 1000))
 
@@ -90,8 +91,11 @@ def job(state: dict, block: int | None, touched: bool = False) -> dict:
         kind, wrong = classify.outcome(report, state.get("control", {}), RUN_MS, alive), None
         if state["program"] == "bank":
             kind, wrong = classify.money(kind, report, classify.answers(clip), state.get("right", {}))
+        block = block_of(report.job)
+        if block is not None and kind == classify.SAME and wrong is None:
+            clip = {}  # 4 MB that nobody will watch: thousands of them fill the server
         return {
-            "block": block_of(report.job),
+            "block": block,
             "outcome": kind,
             "wrong": wrong,
             "report": report,
@@ -105,14 +109,21 @@ def job(state: dict, block: int | None, touched: bool = False) -> dict:
 
 
 def many(state: dict, blocks: list[int | None], **options) -> list[dict]:
-    results = []
+    results, lost = [], 0
     with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
         waiting = [pool.submit(job, state, block, **options) for block in blocks]
         for done in concurrent.futures.as_completed(waiting):
             try:
                 results.append(done.result())
-            except (cluster.VxError, OSError, ValueError) as error:
+                lost = 0
+            except (cluster.VxError, OSError, ValueError, subprocess.TimeoutExpired) as error:
                 print(f"skipped: {error}", file=sys.stderr)
+                lost += 1
+                if lost == GIVE_UP:
+                    print(f"gave up: {lost} copies in a row were lost", file=sys.stderr)
+                    pool.shutdown(wait=False, cancel_futures=True)
+                    break
+                continue
             if len(results) % 50 == 0:
                 print(f"{len(results)}/{len(blocks)}", file=sys.stderr)
     return results

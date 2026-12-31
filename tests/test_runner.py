@@ -1,6 +1,8 @@
 import pathlib
 import struct
 import sys
+import tempfile
+import time
 import unittest
 import unittest.mock
 
@@ -154,6 +156,34 @@ class Cluster(unittest.TestCase):
             cluster.vx_json("machine", "get", "m")
         self.assertEqual([call.args for call in vx.call_args_list],
                          [("machine", "create", "d", "--json", "--", "sleep", "9"), ("machine", "get", "m", "--json")])
+
+
+class Copies(unittest.TestCase):
+    STATE = {"program": "doom", "point": "p", "disk": "d", "header": 0, "damage": 4096, "places": 1, "control": CONTROL}
+
+    def run_one(self, name, digest, block):
+        """One job, with a vmm that has already answered it."""
+        with tempfile.TemporaryDirectory() as root, unittest.mock.patch.object(brainmap, "ROOT", pathlib.Path(root)), \
+                unittest.mock.patch.multiple(cluster, copy=lambda *_: "m", phase=lambda _: "running", remove=lambda _: None):
+            for part in ("jobs", "claimed", "done"):
+                (pathlib.Path(root) / part).mkdir()
+            (pathlib.Path(root) / "done" / "m.txt").write_text(TEXT.replace("b3-1", name).replace("bb", digest))
+            (pathlib.Path(root) / "done" / "m.frames").write_bytes(b"".join(tic.to_bytes(8, "little") + bytes(clips.FRAME) for tic in (8, 9)))
+            return brainmap.job(self.STATE, block)
+
+    def test_only_a_recording_someone_will_watch_is_kept(self):
+        same, changed, control = self.run_one("b3-1", "bb", 3), self.run_one("b3-1", "cc", 3), self.run_one("control-1", "bb", None)
+        self.assertEqual([one["outcome"] for one in (same, changed, control)], ["same", "picture", "same"])
+        self.assertEqual([len(one["clip"]) for one in (same, changed, control)], [0, 2, 2])
+
+    def test_it_gives_up_when_every_copy_is_lost(self):
+        def lose(*_):
+            time.sleep(0.005)
+            raise cluster.VxError("no room")
+
+        with unittest.mock.patch.object(brainmap, "job", side_effect=lose) as job, unittest.mock.patch("sys.stderr"):
+            self.assertEqual(brainmap.many({}, list(range(5000))), [])
+        self.assertLess(job.call_count, 5000)
 
 
 if __name__ == "__main__":

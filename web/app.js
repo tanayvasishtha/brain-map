@@ -125,7 +125,8 @@ function want(index) {
   }
 }
 
-const frameAt = (entry, tic) => entry.clip.get(tic) ?? entry.clip.get(entry.last.findLast((other) => other <= tic));
+// A copy that never drew again still shows the picture it was captured with.
+const frameAt = (entry, tic) => entry.clip.get(tic) ?? entry.clip.get(entry.last.findLast((other) => other <= tic)) ?? control.get(tics[0]);
 
 // One row of calm screens. The far wall is this strip once for every row, and the
 // broken screens on top: hundreds of draws a frame, and not thousands.
@@ -191,14 +192,16 @@ function paint(step) {
     pen.globalAlpha = only && only !== row.outcome && index !== open ? DIM : 1;
     if (index === open) {
       const entry = live.get(index);
-      const frame = !unbroken && entry?.clip?.size ? frameAt(entry, tic) ?? whole : whole;
-      draw(trueScreen, frame, null, difference && !unbroken ? whole : null);
+      const frame = !unbroken && entry?.clip ? frameAt(entry, tic) : whole;
+      // A frozen picture says little: at its death the screen takes its outcome's colour.
+      const dead = !unbroken && row.outcome !== "picture" && broken(row, step);
+      draw(trueScreen, frame, dead ? OUTCOMES[row.outcome].tint : null, difference && !unbroken && row.outcome === "picture" ? whole : null);
       pen.drawImage(trueScreen.canvas, x, y, w, h);
     } else if (calmNow) {
       pen.drawImage(calmScreen.canvas, x, y, w, h);
     } else {
       const entry = near ? live.get(index) : null;
-      const frame = entry?.clip?.size && frameAt(entry, tic);
+      const frame = entry?.clip && frameAt(entry, tic);
       if (frame) {
         entry.used = performance.now();
         draw(entry.screen, frame, row.outcome === "picture" ? null : OUTCOMES[row.outcome].tint); // a glitch is worth its true colours
@@ -251,11 +254,12 @@ function show(index) {
   if (row.said && row.outcome === "game") facts.push(["Its last words", row.said]);
   $("facts").replaceChildren(...facts.flatMap((pair) => pair.map((text, part) => {
     const line = document.createElement(part ? "dd" : "dt");
-    line.textContent = text;
+    line.textContent = line.title = text;
     return line;
   })));
   const same = row.outcome === "same";
-  $("unbroken").hidden = $("difference").hidden = same;
+  $("unbroken").hidden = same;
+  $("difference").hidden = row.outcome !== "picture";
   history.replaceState(null, "", `#${row.block}`);
 }
 

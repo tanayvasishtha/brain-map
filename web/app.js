@@ -459,6 +459,12 @@ function listen() {
   }).observe(canvas);
 }
 
+// A filter shows its screens as they break, and not the calm before.
+function replay() {
+  if (open === null) began = performance.now() - CALM_S * 1000;
+  drawn = null;
+}
+
 // ---- which parts of the machine matter
 
 const PARTS = [
@@ -497,7 +503,7 @@ function parts() {
     button.onclick = () => {
       onlyPart = onlyPart === name ? null : name;
       for (const other of buttons) other.setAttribute("aria-pressed", String(other === button && onlyPart === name));
-      drawn = null;
+      replay();
     };
     return button;
   });
@@ -506,7 +512,7 @@ function parts() {
   $("matters").onclick = () => {
     const shut = ($("parts").hidden = !$("parts").hidden);
     $("matters").setAttribute("aria-expanded", String(!shut));
-    if (!shut) return;
+    if (!shut) return void replay();
     onlyPart = null;
     for (const button of buttons) button.setAttribute("aria-pressed", "false");
     drawn = null;
@@ -527,7 +533,7 @@ function legend() {
       if (!ready) return;
       only = only === kind ? null : kind;
       for (const other of buttons) other.setAttribute("aria-pressed", String(other === button && only === kind));
-      drawn = null;
+      replay();
     };
     return [button];
   });

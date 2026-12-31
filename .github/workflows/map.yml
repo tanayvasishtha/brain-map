@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       what:
-        description: gate runs 200 blocks, map runs all 4,096
+        description: gate runs samples, map runs every page in use
         type: choice
         options: [gate, map]
         default: gate

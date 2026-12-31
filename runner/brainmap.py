@@ -2,9 +2,10 @@
 """Brain Map's runner.
 
   brainmap.py start  GUEST WAD         boot the source, let the demo play, capture it
-  brainmap.py gate                     the go or no-go test: 20 controls, 200 random blocks
-  brainmap.py map                      damage every block once
-  brainmap.py again  BLOCK             one block again, from the same instant
+  brainmap.py gate                     the go or no-go test: 20 controls, then samples of
+                                       pages at three sizes of damage, and unused pages
+  brainmap.py map                      damage every page the machine uses, once
+  brainmap.py again  PAGE              one page again, from the same instant
 """
 from __future__ import annotations
 
@@ -24,9 +25,8 @@ import cluster
 
 ROOT = pathlib.Path("/run/brainmap")
 MEMORY = 128 << 20
-BLOCK = 32 << 10
-BLOCKS = MEMORY // BLOCK
-DAMAGE = 256  # bytes wrecked in each block. More kills the game nearly every time, and shows less.
+PAGE = 4096
+DAMAGE = 1024  # bytes wrecked in each page
 RUN_MS = 2000
 WARM_UP_S = 14  # well past the screen wipe, with monsters on screen
 AT_ONCE = 6
@@ -38,16 +38,16 @@ def block_of(name: str) -> int | None:
     return int(name[1:].split("-")[0]) if name.startswith("b") else None
 
 
-def spot(block: int) -> int:
-    """Where in the block the damage goes: always the same place for the same block."""
-    return block * BLOCK + random.Random(block).randrange(BLOCK - DAMAGE)
+def spot(page: int, damage: int) -> int:
+    """Where in the page the damage goes: always the same place for the same page."""
+    return page * PAGE + random.Random(page).randrange(PAGE - damage + 1)
 
 
 def ask(state: dict, block: int | None, touched: bool) -> None:
     """Leaves one job for the next copy that starts, whichever it is."""
     number = next(serial)
     name = f"{'control' if block is None else f'b{block}'}-{number}"
-    at, length = (0, 0) if block is None else (spot(block), DAMAGE)
+    at, length = (0, 0) if block is None else (spot(block, state["damage"]), state["damage"])
     words = (name, state["header"], at, length, 1 if block is None else block + 1, RUN_MS, 1, int(touched))
     waiting = ROOT / "jobs" / f"{number:020d}"
     hidden = waiting.with_name(f".{waiting.name}")
@@ -170,7 +170,7 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             last.append(clips.last(one["clip"], frames))
         rows.append({
             "block": one["block"],
-            "at": spot(one["block"]),
+            "at": spot(one["block"], state["damage"]),
             "outcome": one["outcome"],
             "differs": classify.first_difference(report, state["control"]),
             "first": report.first,
@@ -181,10 +181,18 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
         })
     (out / "clips" / "wall.gz").write_bytes(clips.wall(last))
     page = {
-        "sample": False, "memory": MEMORY, "block": BLOCK, "damage": DAMAGE, "run_ms": RUN_MS,
-        "touched": sorted({number * 4096 // BLOCK for number in touched}), "blocks": rows,
+        "sample": False, "memory": MEMORY, "used": len(touched), "damage": state["damage"], "run_ms": RUN_MS, "blocks": rows,
     }
     (out / "map.json").write_text(json.dumps(page, separators=(",", ":")))
+
+
+def gate(state: dict, touched: list[int]) -> dict:
+    """What each size of damage does to pages in use, and that unused pages do not matter."""
+    chance = random.Random(1)
+    some = sorted(chance.sample(touched, 120))
+    unused = sorted(chance.sample(sorted(set(range(MEMORY // PAGE)) - set(touched)), 100))
+    found = {str(size): summary(every(state | {"damage": size}, some)) for size in (256, 1024, 4096)}
+    return found | {"unused, 4096": summary(every(state | {"damage": 4096}, unused))}
 
 
 def main() -> None:
@@ -201,24 +209,21 @@ def main() -> None:
     state = json.loads(given.state.read_text())
     began = time.monotonic()
     agreed, frames, touched, same = controls(state, 20 if given.what == "gate" else 5)
-    state["control"] = agreed
+    state |= {"control": agreed, "damage": DAMAGE}
+    known = {"controls_identical": same, "tics_agreed": len(agreed), "pages_used": len(touched), "pages": MEMORY // PAGE}
     if given.what == "gate":
-        chosen = random.Random(1).sample(range(BLOCKS), 200)
-    elif given.what == "again":
-        chosen = [int(given.rest[0])]
-    else:
-        chosen = list(range(BLOCKS))
-    poking = time.monotonic()
+        print(json.dumps(known | {"outcomes": gate(state, touched)}, indent=2))
+        if not same:
+            sys.exit("gate: the controls are not identical")
+        return
+    chosen = [int(page) for page in given.rest] if given.what == "again" else touched
     results = every(state, chosen)
-    print(json.dumps({
-        "controls_identical": same, "tics_agreed": len(agreed), "outcomes": summary(results), "ran": len(results),
-        "asked": len(chosen), "pokes_per_second": round(len(results) / (time.monotonic() - poking), 2),
-        "median_seconds_each": round(statistics.median(one["seconds"] for one in results), 2) if results else None,
-        "touched_pages": len(touched), "pages": MEMORY // 4096, "total_seconds": round(time.monotonic() - began),
+    print(json.dumps(known | {
+        "outcomes": summary(results), "ran": len(results), "asked": len(chosen), "damage": state["damage"],
+        "median_seconds_each": round(statistics.median(one["seconds"] for one in results), 2),
+        "total_seconds": round(time.monotonic() - began),
     }, indent=2), flush=True)
     save(state, results, frames, touched, given.out)
-    if given.what == "gate" and not same:
-        sys.exit("gate: the controls are not identical")
 
 
 if __name__ == "__main__":

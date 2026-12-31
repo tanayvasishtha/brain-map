@@ -100,6 +100,20 @@ static void fingerprint(sqlite3_context *context, int count, sqlite3_value **val
     sqlite3_result_int64(context, sum);
 }
 
+/* For the wall, not for the bank: when the names no longer add up, the first one that
+ * is wrong goes to the host as well. The bank carries on as if it had not looked. */
+static void whose(sqlite3_stmt *changed) {
+    memset(palette + 464, 0, 48);
+    if (sqlite3_step(changed) == SQLITE_ROW) {
+        int64_t id = sqlite3_column_int64(changed, 0);
+        const void *owner = sqlite3_column_text(changed, 1);
+        int length = sqlite3_column_bytes(changed, 1);
+        memcpy(palette + 464, &id, 8);
+        if (owner) memcpy(palette + 472, owner, (size_t)(length < 39 ? length : 39));
+    }
+    sqlite3_reset(changed);
+}
+
 static void tell_file(FILE *out, const char *path, const char *kind) {
     int from = open(path, O_RDONLY), pagemap = open("/proc/self/pagemap", O_RDONLY);
     struct stat size;
@@ -143,6 +157,8 @@ static void play(void *unused) {
     must(sqlite3_create_function(bank, "fingerprint", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, fingerprint, NULL, NULL));
     sqlite3_stmt *sum = prepare("SELECT sum(balance), sum(id * balance), sum(fingerprint(id, owner)) FROM accounts");
     sqlite3_stmt *check = prepare("PRAGMA integrity_check(1)");
+    sqlite3_stmt *changed = prepare("SELECT id, owner FROM accounts WHERE owner IS NOT printf('customer %05d', id) LIMIT 1");
+    int64_t names = 0;
     uint32_t state = 2463534242u;
     for (int64_t transfers = 1;; transfers++) {
         state ^= state << 13; state ^= state >> 17; state ^= state << 5; /* xorshift32 */
@@ -165,6 +181,8 @@ static void play(void *unused) {
         for (int i = 0; i < 3; i++) sums[i] = sqlite3_column_int64(sum, i);
         must(sqlite3_reset(sum));
         answer(sums);
+        if (transfers == 1) names = sums[2];
+        if (sums[2] != names) whose(changed);
         draw(transfers, sums[0]);
         stage_show(pixels, palette);
     }

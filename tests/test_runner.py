@@ -75,6 +75,11 @@ class Bank(unittest.TestCase):
         self.assertEqual(classify.money("game", said, {1: (7, 8)}, right), ("noticed", 1))
         self.assertEqual(classify.money("game", crashed, {}, right), ("game", None))
 
+    def test_a_changed_name_is_readable_whatever_is_in_it(self):
+        frame = bytes(464) + struct.pack("<q40s", 7, b"cust\x01mer\xff 7") + bytes(300)
+        self.assertEqual(classify.changed_name(frame), (7, "cust\\x01mer\\xff 7"))
+        self.assertIsNone(classify.changed_name(bytes(800)))
+
     def test_places_in_a_page_do_not_overlap(self):
         for place in range(8):
             at = brainmap.spot(5 * 8 + place, 16, 8) - 5 * 4096

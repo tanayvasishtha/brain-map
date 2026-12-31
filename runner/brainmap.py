@@ -219,6 +219,8 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             last_tic = max(tic for tic in given if tic in state["right"] and given[tic] != state["right"][tic])
             row["sums"] = [given[last_tic][0], state["right"][last_tic][0]]
             row["off"] = [name for name, one, other in zip(("money", "accounts", "names"), given[last_tic], state["right"][last_tic]) if one != other]
+            if "names" in row["off"] and (who := classify.changed_name(one["clip"][last_tic])):
+                row["who"] = who
         rows.append(row)
     (out / "clips" / "wall.gz").write_bytes(clips.wall(last))
     page = {

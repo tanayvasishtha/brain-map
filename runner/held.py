@@ -112,7 +112,7 @@ def read(told: str, nm: str, kallsyms: str, iomem: str, program: str = "Doom") -
         elif word == "thing" and len(rest) == 4:
             things.append((int(rest[0]), int(rest[1]), thing(rest[2], rest[3])))
         elif word == "file" and len(rest) == 3:
-            files[int(rest[0])] = f"The {rest[1]} file, page {rest[2]}"
+            files[int(rest[0])] = f"The database's log, page {rest[2]}" if rest[1] == "log" else f"The database file, page {rest[2]}"
         elif word == "flags" and len(rest) == 2:
             flags[int(rest[0])] = int(rest[1], 16)
     loaded = Names(things)

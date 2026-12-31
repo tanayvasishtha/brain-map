@@ -58,7 +58,7 @@ jobs:
       - name: Capture the source machine
         run: source .virtax/env && python3 runner/brainmap.py start build/guest-${{ inputs.program }} ${{ inputs.program == 'doom' && 'build/freedoom1.wad' || '' }}
       - name: Damage the copies
-        run: source .virtax/env && python3 runner/brainmap.py ${{ inputs.what }} --damage ${{ inputs.damage }} --places ${{ inputs.places }} | tee result.json
+        run: source .virtax/env && python3 runner/brainmap.py ${{ inputs.what }} --damage ${{ inputs.damage }} --places ${{ inputs.places }} --out made | tee result.json
       - name: What the worker said
         if: failure()
         run: |
@@ -69,5 +69,5 @@ jobs:
         with:
           name: ${{ inputs.program }} ${{ inputs.what }}
           path: |
-            web/data
+            made
             result.json

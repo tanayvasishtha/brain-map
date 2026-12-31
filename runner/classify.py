@@ -91,6 +91,13 @@ def answers(clip: dict[int, bytes]) -> dict[int, tuple[int, ...]]:
     return found
 
 
+def changed_name(frame: bytes) -> tuple[int, str] | None:
+    """The first account whose owner is not who it was, as the bank read it."""
+    account, text = struct.unpack_from("<q40s", frame, 464)
+    text = text.split(b"\0")[0].decode("utf-8", "backslashreplace")
+    return (account, "".join(c if c.isprintable() else f"\\x{ord(c):02x}" for c in text)) if account else None
+
+
 def money(kind: str, report: Report, given: dict[int, tuple[int, ...]], right: dict[int, tuple[int, ...]]) -> tuple[str, int | None]:
     """The outcome for a bank, and the first tic with a wrong answer. An answer is wrong
     when the undamaged banks gave another one on the same tic."""

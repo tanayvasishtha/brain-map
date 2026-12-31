@@ -49,7 +49,11 @@ const rows = () => Math.ceil(page.blocks.length / columns);
 function whole() {
   const { clientWidth: wide, clientHeight: high } = canvas;
   // As many columns as make the wall the window's own shape.
-  columns = Math.max(1, Math.round(Math.sqrt((page.blocks.length * wide * HEIGHT) / (high * WIDTH))));
+  const best = Math.max(1, Math.round(Math.sqrt((page.blocks.length * wide * HEIGHT) / (high * WIDTH))));
+  // Near that shape, the one whose last row is fullest.
+  const holes = (count) => (count - (page.blocks.length % count)) % count;
+  columns = best;
+  for (let count = Math.ceil(best * 0.9); count <= best * 1.1; count++) if (holes(count) < holes(columns)) columns = count;
   const width = Math.min(wide / columns, (high * WIDTH) / HEIGHT / rows());
   return { x: (wide - width * columns) / 2, y: (high - (width * HEIGHT * rows()) / WIDTH) / 2, width };
 }
@@ -266,6 +270,7 @@ function show(index) {
 
 function close() {
   open = null;
+  if (document.activeElement !== canvas) marked = null; // the keyboard goes on from here, the mouse does not
   began = performance.now();
   fly(whole());
   $("overview").hidden = false;

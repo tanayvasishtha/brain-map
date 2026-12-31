@@ -14,7 +14,7 @@ It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virt
 4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites that page with noise while every processor is still held.
 5. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
 6. Each copy is compared with undamaged copies, frame by frame.
-7. Just before the capture, the game lists which page holds which part of it: a sprite, a wall, a piece of its code. Linux's own tables name the rest. The page shows that name next to the damage.
+7. Just before the capture, the game lists which page holds which part of it: a sprite, a wall, a piece of its code. Linux's own tables name the rest. The page shows that name next to the damage, and "What matters most" ranks the parts by how often wrecking one of their pages killed something.
 
 | Outcome | How it is decided |
 |---|---|

@@ -1,0 +1,58 @@
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "runner"))
+import classify  # noqa: E402
+import clips  # noqa: E402
+
+TEXT = "job b3-1\nfirst 7\nlast_heart_ms 1990\nlast_frame_ms 1980\ngame_over 0\nsignal 0\ncode 0\nmessage 6261640a\nframe 8 aa\nframe 9 bb\ntouched 1,5\n"
+CONTROL = {8: "aa", 9: "bb"}
+
+
+class Outcomes(unittest.TestCase):
+    def report(self, **changes):
+        report = classify.parse(TEXT)
+        for name, value in changes.items():
+            setattr(report, name, value)
+        return report
+
+    def of(self, alive=True, **changes):
+        return classify.outcome(self.report(**changes), CONTROL, 2000, alive)
+
+    def test_each_outcome(self):
+        self.assertEqual(self.of(), classify.SAME)
+        self.assertEqual(self.of(frames={8: "aa", 9: "cc"}), classify.PICTURE)
+        self.assertEqual(self.of(game_over=1, last_frame_ms=100), classify.GAME)
+        self.assertEqual(self.of(last_frame_ms=100), classify.GAME)
+        self.assertEqual(self.of(last_heart_ms=100, last_frame_ms=100), classify.LINUX)
+        self.assertEqual(self.of(alive=False), classify.MACHINE)
+
+    def test_a_tic_the_control_lacks_is_no_difference(self):
+        self.assertEqual(self.of(frames={8: "aa", 99: "zz"}), classify.SAME)
+
+    def test_parse(self):
+        report = self.report()
+        self.assertEqual((report.job, report.message, report.touched, report.first), ("b3-1", "bad", [1, 5], 7))
+
+
+class Clips(unittest.TestCase):
+    def test_a_clip_comes_back_whole(self):
+        control = {1: bytes([3]) * clips.FRAME}
+        clip = {1: bytes([5]) * clips.FRAME, 2: bytes([9]) * clips.FRAME}
+        self.assertEqual(clips.unpack(clips.pack(clip, control), control), clip)
+
+    def test_a_tile_keeps_every_fourth_pixel(self):
+        frame = bytes(768) + bytes(column % 256 for _ in range(200) for column in range(320))
+        tile = clips.small(frame)
+        self.assertEqual((len(tile), list(tile[768:772])), (768 + 80 * 50, [0, 4, 8, 12]))
+
+    def test_raw_frames(self):
+        raw = (4).to_bytes(8, "little") + bytes(clips.FRAME)
+        self.assertEqual(list(clips.frames(raw)), [4])
+        with self.assertRaises(ValueError):
+            clips.frames(raw[:-1])
+
+
+if __name__ == "__main__":
+    unittest.main()

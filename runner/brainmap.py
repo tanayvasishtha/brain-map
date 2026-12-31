@@ -75,12 +75,16 @@ def job(state: dict, block: int | None, touched: bool = False) -> dict:
                     return {"block": block_of(name), "outcome": classify.MACHINE, "report": classify.Report(job=name),
                             "clip": {}, "seconds": time.monotonic() - began}
         report = classify.parse(report_file.read_text())
+        clip = clips.frames(frames_file.read_bytes())
+        numbers = classify.steady(report.first, list(clip))
+        clip = {numbers[tic]: frame for tic, frame in clip.items()}
+        report.frames = {numbers[tic]: digest for tic, digest in report.frames.items()}
         alive = cluster.phase(machine) == "running"
         return {
             "block": block_of(report.job),
             "outcome": classify.outcome(report, state.get("control", {}), RUN_MS, alive),
             "report": report,
-            "clip": clips.frames(frames_file.read_bytes()),
+            "clip": clip,
             "seconds": time.monotonic() - began,
         }
     finally:
@@ -206,13 +210,13 @@ def main() -> None:
         chosen = list(range(BLOCKS))
     poking = time.monotonic()
     results = every(state, chosen)
-    save(state, results, frames, touched, given.out)
     print(json.dumps({
         "controls_identical": same, "tics_agreed": len(agreed), "outcomes": summary(results), "ran": len(results),
         "asked": len(chosen), "pokes_per_second": round(len(results) / (time.monotonic() - poking), 2),
         "median_seconds_each": round(statistics.median(one["seconds"] for one in results), 2) if results else None,
         "touched_pages": len(touched), "pages": MEMORY // 4096, "total_seconds": round(time.monotonic() - began),
-    }, indent=2))
+    }, indent=2), flush=True)
+    save(state, results, frames, touched, given.out)
     if given.what == "gate" and not same:
         sys.exit("gate: the controls are not identical")
 

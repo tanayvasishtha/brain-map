@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 # A live guest's heart beats every 10 ms. This much silence at the end is death.
 SILENT_MS = 500
+# The watcher can miss a frame or a few on a busy server, never this many.
+MOST_SKIPPED = 70
 
 SAME, PICTURE, GAME, LINUX, MACHINE = "same", "picture", "game", "linux", "machine"
 
@@ -39,6 +41,17 @@ def parse(text: str) -> Report:
         else:
             setattr(report, word, int(rest))
     return report
+
+
+def steady(first: int, drawn: list[int]) -> dict[int, int]:
+    """Gives every drawn tic a number that follows from the one before. The damage can hit
+    the guest's frame counter, which then jumps, while the game itself draws on."""
+    numbers: dict[int, int] = {}
+    before, number = first, first
+    for tic in drawn:
+        number += tic - before if 0 < tic - before <= MOST_SKIPPED else 1
+        numbers[tic], before = number, tic
+    return numbers
 
 
 def first_difference(report: Report, control: dict[int, str]) -> int | None:

@@ -38,6 +38,13 @@ class Outcomes(unittest.TestCase):
         self.assertEqual((report.job, report.message, report.touched, report.first), ("b3-1", "bad", [1, 5], 7))
 
 
+class Steady(unittest.TestCase):
+    def test_a_wrecked_counter_is_counted_on_from_the_frame_before(self):
+        wild = 1 << 63
+        self.assertEqual(classify.steady(7, [8, 10, wild, wild + 1, wild + 3]), {8: 8, 10: 10, wild: 11, wild + 1: 12, wild + 3: 14})
+        self.assertEqual(classify.steady(700, [701, 3, 4]), {701: 701, 3: 702, 4: 703})
+
+
 class Clips(unittest.TestCase):
     def test_a_clip_comes_back_whole(self):
         control = {1: bytes([3]) * clips.FRAME}

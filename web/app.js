@@ -30,6 +30,7 @@ let open = null; // the tile that fills the view
 let only = null; // the outcome to light up
 let onlyPart = null; // and the part of the machine
 let ready = false;
+let busy = false; // an open screen waits for its recording
 let unbroken = false;
 let difference = false;
 let began = performance.now();
@@ -290,6 +291,7 @@ function tick(now) {
   let step = Math.max(-1, Math.floor(((now - began) / 1000 - CALM_S) * TICS_PER_SECOND));
   const waiting = open !== null && live.get(open) && !live.get(open).clip && !live.get(open).failed;
   if (waiting) step = -1;
+  if (busy !== Boolean(waiting)) canvas.setAttribute("aria-busy", String((busy = Boolean(waiting))));
   if (step > last + HOLD_S * TICS_PER_SECOND) {
     began = now;
     step = -1;
@@ -314,7 +316,7 @@ function show(index) {
   $("closeup").hidden = false;
   $("verdict").textContent = OUTCOMES[row.outcome].verdict(row);
   const facts = [[`${page.damage.toLocaleString("en")} bytes wrecked at`, `0x${row.at.toString(16).padStart(7, "0")}`]];
-  if (row.held) facts.unshift(["This page held", row.held]);
+  if (row.held) facts.push(["Biggest thing in it", row.held]);
   if (row.signal) facts.push(["Killed by", SIGNALS[row.signal] ?? `Signal ${row.signal}`]);
   if (row.said && row.outcome === "game") facts.push(["Its last words", row.said]);
   $("facts").replaceChildren(...facts.flatMap((pair) => pair.map((text, part) => {
@@ -467,6 +469,7 @@ const PARTS = [
   ["Linux's data", /^Linux/],
   ["Other programs", /^(Another program|The process)/],
   ["Files", /^A piece of a file/],
+  ["Free memory", /^Free memory/],
 ];
 const partOf = (row) => PARTS.find(([, form]) => form.test(row.held ?? ""))?.[0] ?? null;
 const FATAL = ["machine", "linux", "game"];

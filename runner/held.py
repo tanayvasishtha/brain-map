@@ -14,6 +14,11 @@ SPRITES = {
     "CLIP": "a clip", "SHEL": "shotgun shells", "STIM": "a stimpack", "MEDI": "a medikit", "BON1": "a health bonus",
     "BON2": "an armour bonus", "BAL1": "a fireball",
 }
+LUMPS = {
+    "COLORMAP": "the table that darkens colours", "DEMO1": "the recorded key presses", "REJECT": "the table of who can see whom",
+    "PLAYPAL": "the colours", "STFGOD0": "a face for the status bar", "BLOCKMAP": "the grid for finding walls", "LINEDEFS": "the level's lines",
+    "SIDEDEFS": "the level's wall sides", "THINGS": "where everyone starts", "STBAR": "the status bar",
+}
 LEVEL = {"corners": "corners", "walls": "wall pieces", "rooms": "rooms", "areas": "floor areas", "tree": "drawing order",
          "lines": "lines", "sides": "wall sides"}
 VARIABLES = {
@@ -22,6 +27,7 @@ VARIABLES = {
     "screenbuffer": "the screen", "states": "the table of what every creature does next",
     "mobjinfo": "the table of creatures", "finesine": "the sine table", "finetangent": "the tangent table",
     "tantoangle": "the angle table", "xtoviewangle": "the table of viewing angles", "zlight": "the table of light by distance",
+    "viewangletox": "the table from angle to screen column", "distscale": "the table that straightens floors",
     "scalelight": "the table of light by size",
 }
 
@@ -51,7 +57,9 @@ def thing(kind: str, name: str) -> str:
         return f"The level's {LEVEL[name]}"
     if kind in ("floor", "wall"):
         return f"{kind.capitalize()} picture {name}"
-    return f"Doom's {name}"
+    if name.startswith("STCFN"):
+        return f"Doom's {name}, a letter for messages"
+    return f"Doom's {name}" + (f", {LUMPS[name]}" if name in LUMPS else "")
 
 
 def symbols(text: str) -> tuple[Names, Names]:

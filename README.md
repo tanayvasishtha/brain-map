@@ -4,7 +4,37 @@ Brain Map copies one running computer thousands of times, wrecks a different pag
 
 It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
 
-**Status, 31 December 2026:** the guest, the patch, the runner and the page are written and pass their tests. The first run on a real virtax cluster is under way. Results go here once they are measured.
+## What it found
+
+The machine has 32,768 pages of memory. In two seconds of play it used 2,376 of them, so the map took 2,376 copies: 15 minutes on one free GitHub runner with 4 processors.
+
+| Outcome | Copies |
+|---|---|
+| No change | 1,141 |
+| Game died, Linux kept going | 541 |
+| Linux died | 380 |
+| Machine stopped | 217 |
+| Glitched and kept playing | 97 |
+
+How often wrecking one page killed the game, Linux or the machine within those two seconds, in two maps made from two separate captures:
+
+| Part | Map on the wall | Second map |
+|---|---|---|
+| Doom's code | 100% of 60 pages | 100% of 59 |
+| The level | 96% of 164 | 95% of 164 |
+| Page tables | 75% of 57 | 78% of 58 |
+| Doom's other data | 58% of 257 | 58% of 256 |
+| Doom's pictures | 57% of 173 | 53% of 172 |
+| Other programs | 51% of 88 | 57% of 77 |
+| Linux's code | 39% of 761 | 41% of 776 |
+| Linux's data | 37% of 783 | 42% of 810 |
+| Files | 15% of 33 | 21% of 33 |
+
+Wrecked one at a time, 6 in 10 of the pages of Linux's code in use changed nothing on screen. Every page of Doom's code in use was fatal.
+
+**Does it repeat?** In each map, 100 pages were wrecked a second time. The same outcome came back 95 and 98 times, and the same frames 99 and 98 times. In a trial of 60 pages the frames matched only 51 times. A later trial matched 60 of 60, and its cause is not known.
+
+**Limits.** Two seconds is short: a copy that shows no change may still fail later. A page counts as in use if one of the undamaged copies touched it.
 
 ## How it works
 
@@ -14,7 +44,7 @@ It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virt
 4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites that page with noise while every processor is still held.
 5. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
 6. Each copy is compared with undamaged copies, frame by frame.
-7. Just before the capture, the game lists which page holds which part of it: a sprite, a wall, a piece of its code. Linux's own tables name the rest. The page shows that name next to the damage, and "What matters most" ranks the parts by how often wrecking one of their pages killed something.
+7. Just before the capture, the game lists which page holds which part of it: a sprite, a wall, a piece of its code. Linux's own tables name the rest. A page can hold several things, and the name is the biggest one. The wall shows it next to the damage, and "What matters most" ranks the parts by how often wrecking one of their pages killed something.
 
 | Outcome | How it is decided |
 |---|---|

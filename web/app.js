@@ -414,7 +414,7 @@ async function start() {
   const count = page.blocks.length.toLocaleString("en");
   $("intro").textContent = page.sample
     ? `Preview from a plain Linux process, not virtax. ${count} runs of one game, each with ${page.damage} bytes of its memory wrecked.`
-    : `${count} copies of one running computer. Each had ${page.damage} bytes of its memory wrecked at the same instant.`;
+    : `${count} copies of one running computer, taken at the same instant. In each, ${page.damage.toLocaleString("en")} bytes of a different memory page are wrecked.`;
   legend();
   Object.assign(view, whole());
   listen();

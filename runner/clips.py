@@ -1,6 +1,6 @@
 """Clips: each frame XORed with the control's frame of the same tic, then gzipped.
 
-A copy that barely changed is nearly all zeros, so 4,096 clips fit in a repository.
+A copy that barely changed is nearly all zeros, so thousands of clips fit in a repository.
 Layout before gzip: frame count (u32), then per frame the tic (u32) and 64,768 bytes
 (256 RGB colours, then 320 x 200 colour numbers).
 """

@@ -177,7 +177,8 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             "heart": report.last_heart_ms,
             "frame": report.last_frame_ms,
             "signal": report.signal,
-            "said": report.message.splitlines()[-1][:160] if report.message else "",
+            # What it printed last is about its death only when it chose to end.
+            "said": report.message.splitlines()[-1][:160] if report.message and report.code and not report.signal else "",
         })
     (out / "clips" / "wall.gz").write_bytes(clips.wall(last))
     page = {

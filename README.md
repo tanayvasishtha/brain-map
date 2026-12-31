@@ -1,6 +1,6 @@
 # Brain Map
 
-Brain Map copies one running computer thousands of times, wrecks 256 bytes of memory in each copy before its next instruction, and records what happens. The result is a wall of screens: some copies never notice, some glitch, some lose the game, some lose Linux.
+Brain Map copies one running computer thousands of times, wrecks a different page of memory in each copy before its next instruction, and records what happens. The result is a wall of screens: some copies never notice, some glitch, some lose the game, some lose Linux.
 
 It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon.
 
@@ -10,9 +10,10 @@ It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virt
 
 1. One virtax machine boots with 128 MiB of memory and plays Freedoom's built-in demo. The game's clock is its frame counter, so every copy draws the same frame at the same tic.
 2. The runner captures a point of it, once.
-3. For each 32 KiB block of that memory, it starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites 256 bytes in the block while every processor is still held.
-4. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
-5. Each copy is compared with undamaged copies, frame by frame.
+3. Undamaged copies run first. A restored machine's memory starts unmapped, so `/proc/self/pagemap` in its vmm lists the pages a copy used. Pages no copy used cannot change the outcome, so they are left out.
+4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites part of that page while every processor is still held.
+5. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
+6. Each copy is compared with undamaged copies, frame by frame.
 
 | Outcome | How it is decided |
 |---|---|
@@ -36,7 +37,7 @@ python3 runner/brainmap.py map
 python3 -m http.server -d web 8391
 ```
 
-`gate` runs 20 undamaged copies and 200 damaged ones. `map` runs all 4,096. The same steps run on a GitHub-hosted runner in [`.github/workflows/map.yml`](.github/workflows/map.yml).
+`gate` runs 20 undamaged copies, tries three sizes of damage on a sample of pages, and checks 100 unused pages. `map` runs every page in use. The same steps run on a GitHub-hosted runner in [`.github/workflows/map.yml`](.github/workflows/map.yml).
 
 `tests/preview.py` makes data for the page without virtax, by damaging the game as a plain Linux process. The page labels that data as a preview.
 
@@ -52,7 +53,7 @@ python3 -m http.server -d web 8391
 
 ## What is not new
 
-Game corruptors have scrambled console memory for fun for years, and fault injection is an old research field. What this adds is doing it to a whole running computer, from one captured instant, once per block.
+Game corruptors have scrambled console memory for fun for years, and fault injection is an old research field. What this adds is doing it to a whole running computer, from one captured instant, once per page.
 
 ## Licences
 

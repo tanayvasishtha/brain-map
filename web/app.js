@@ -1,6 +1,7 @@
 import { HEIGHT, WIDTH, draw, loadClip, loadWall, ramp, screen } from "./clips.js";
 
 const TICS_PER_SECOND = 35;
+const CALM_S = 0.9; // the captured instant, whole, before the damage
 const HOLD_S = 2.2; // the wall rests on the damage before it plays again
 const LIVE_FROM = 110; // a tile this wide plays its own recording
 const MOST_LIVE = 48;
@@ -8,7 +9,7 @@ const NIGHT = "#0d0f22";
 const DIM = 0.16; // the screens a filter leaves out
 
 const OUTCOMES = {
-  same: { label: "No change", mark: "#6d74a3", verdict: () => "Nothing happened. The game never noticed." },
+  same: { label: "No change", mark: "#6d74a3", verdict: () => "Nothing changed. The game never noticed." },
   picture: { label: "Glitched", mark: "#ff7a1a", tint: ramp([[122, 46, 0], [255, 190, 110]]), verdict: (row) => `The game glitched ${after(row)} and kept playing.` },
   game: { label: "Game died", mark: "#ee2f78", tint: ramp([[112, 6, 52], [255, 140, 184]]), verdict: (row) => `The game died ${lived(row.frame)}. Linux kept running.` },
   linux: { label: "Linux died", mark: "#59c9ff", tint: ramp([[10, 78, 128], [206, 243, 255]]), verdict: (row) => `Linux died ${lived(row.heart)}.` },
@@ -30,7 +31,7 @@ let only = null;
 let unbroken = false;
 let difference = false;
 let began = performance.now();
-let drawn = -1;
+let drawn = null;
 const view = { x: 0, y: 0, width: 100 }; // the wall's left, top and one tile's width, in CSS pixels
 let flight = null;
 const live = new Map(); // tile -> { clip, screen, used }
@@ -61,7 +62,7 @@ function closeTo(index) {
 }
 
 function fly(to) {
-  if (calm) return void Object.assign(view, to), (flight = null), (drawn = -1);
+  if (calm) return void Object.assign(view, to), (flight = null), (drawn = null);
   // The point that stays still is found from both ends, so the zoom goes straight to the tile.
   flight = { from: { ...view }, to, began: performance.now(), lasts: 520 };
 }
@@ -83,11 +84,11 @@ function zoom(factor, x, y) {
   flight = null;
   const least = whole().width;
   const width = Math.min(canvas.clientWidth * 1.5, Math.max(least, view.width * factor));
-  if (width === least) return Object.assign(view, whole()), (drawn = -1);
+  if (width === least) return Object.assign(view, whole()), (drawn = null);
   view.x = x - ((x - view.x) * width) / view.width;
   view.y = y - ((y - view.y) * width) / view.width;
   view.width = width;
-  drawn = -1;
+  drawn = null;
 }
 
 // ---- the picture
@@ -117,7 +118,7 @@ function want(index) {
   loadClip(`${folder}/clips/${row.block}.gz`, control).then((clip) => {
     entry.clip = clip;
     entry.last = [...clip.keys()].sort((one, other) => one - other);
-    drawn = -1;
+    drawn = null;
   }, () => live.delete(index));
   if (live.size > MOST_LIVE) {
     const [oldest] = [...live].filter(([other]) => other !== open).sort(([, one], [, other]) => one.used - other.used)[0];
@@ -155,7 +156,7 @@ function paint(step) {
   pen.imageSmoothingEnabled = view.width * scale < WIDTH;
   pen.imageSmoothingQuality = "medium";
 
-  const tic = tics[step];
+  const tic = tics[Math.max(0, step)];
   const whole = control.get(tic);
   draw(calmScreen, whole, QUIET);
   const tiles = visible();
@@ -225,10 +226,10 @@ function paint(step) {
 function tick(now) {
   const moved = moveCamera(now);
   const last = tics.length - 1;
-  let step = Math.max(0, Math.floor(((now - began) / 1000) * TICS_PER_SECOND));
+  let step = Math.max(-1, Math.floor(((now - began) / 1000 - CALM_S) * TICS_PER_SECOND));
   if (step > last + HOLD_S * TICS_PER_SECOND) {
     began = now;
-    step = 0;
+    step = -1;
   }
   step = calm && open === null ? last : Math.min(step, last);
   if (moved || step !== drawn) {
@@ -301,7 +302,7 @@ function listen() {
     const here = at(event);
     const before = fingers.get(event.pointerId);
     if (!before) {
-      if (marked !== here.index) (marked = here.index), (drawn = -1);
+      if (marked !== here.index) (marked = here.index), (drawn = null);
       return;
     }
     travelled += Math.hypot(here.x - before.x, here.y - before.y);
@@ -313,7 +314,7 @@ function listen() {
       flight = null;
       view.x += here.x - before.x;
       view.y += here.y - before.y;
-      drawn = -1;
+      drawn = null;
     }
     fingers.set(event.pointerId, here);
   };
@@ -328,7 +329,7 @@ function listen() {
     }
   };
   canvas.onpointerup = canvas.onpointercancel = lift;
-  canvas.onpointerleave = () => open === null && ((marked = null), (drawn = -1));
+  canvas.onpointerleave = () => open === null && ((marked = null), (drawn = null));
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
     const { x, y } = at(event);
@@ -351,7 +352,7 @@ function listen() {
     if (!page.blocks[next]) return;
     if (open !== null) return show(next);
     marked = next;
-    drawn = -1;
+    drawn = null;
   });
 
   $("break").onclick = $("next").onclick = breakOne;
@@ -359,12 +360,12 @@ function listen() {
   $("difference").onclick = (event) => {
     difference = !difference;
     event.currentTarget.setAttribute("aria-pressed", String(difference));
-    drawn = -1;
+    drawn = null;
   };
   const hold = (held) => () => {
     unbroken = held;
     $("unbroken").classList.toggle("held", held);
-    drawn = -1;
+    drawn = null;
   };
   const button = $("unbroken");
   button.onpointerdown = hold(true);
@@ -374,7 +375,7 @@ function listen() {
     Object.assign(view, whole());
     if (open !== null) Object.assign(view, closeTo(open));
     flight = null;
-    drawn = -1;
+    drawn = null;
   }).observe(canvas);
 }
 
@@ -391,7 +392,7 @@ function legend() {
     button.onclick = () => {
       only = only === kind ? null : kind;
       for (const other of buttons) other.setAttribute("aria-pressed", String(other === button && only === kind));
-      drawn = -1;
+      drawn = null;
     };
     return [button];
   });
@@ -426,6 +427,11 @@ async function start() {
   requestAnimationFrame(tick);
   const asked = page.blocks.findIndex((row) => `#${row.block}` === location.hash);
   if (asked >= 0) show(asked);
+  addEventListener("hashchange", () => {
+    const index = page.blocks.findIndex((row) => `#${row.block}` === location.hash);
+    if (index >= 0) show(index);
+    else if (open !== null) close();
+  });
 }
 
 start().catch((error) => {

@@ -54,16 +54,35 @@ def steady(first: int, drawn: list[int]) -> dict[int, int]:
     return numbers
 
 
+def cause(report: Report) -> tuple[int, str]:
+    """The signal that killed the game, or what it said when it gave up. The damage can
+    hit the words themselves: what cannot be true is left out."""
+    if 0 < report.signal < 32:
+        return report.signal, ""
+    lines = report.message.splitlines()
+    if report.signal == 0 and 0 < report.code < 256 and lines and lines[-1].isascii() and lines[-1].isprintable():
+        return 0, lines[-1][:160]
+    return 0, ""
+
+
+def same_picture(one: Report, other: Report) -> bool:
+    """The same frames, on every tic that both watchers caught."""
+    return all(other.frames.get(tic, digest) == digest for tic, digest in one.frames.items())
+
+
 def first_difference(report: Report, control: dict[int, str]) -> int | None:
     """The first tic whose frame is not the control's. Tics the control lacks say nothing."""
     return next((tic for tic in sorted(report.frames) if control.get(tic, report.frames[tic]) != report.frames[tic]), None)
 
 
 def outcome(report: Report, control: dict[int, str], run_ms: int, machine_alive: bool) -> str:
-    if not machine_alive:
-        return MACHINE
+    """What happened while it was watched. What virtax says of the machine is asked a moment
+    later, so it counts only for a machine that had already gone silent."""
     if run_ms - report.last_heart_ms > SILENT_MS:
-        return LINUX
+        return LINUX if machine_alive else MACHINE
     if report.game_over == 1 or run_ms - report.last_frame_ms > SILENT_MS:
+        return GAME
+    # A dead game's pages are used again, and look like a few frames of static.
+    if len(report.frames) < len(control) / 2:
         return GAME
     return SAME if first_difference(report, control) is None else PICTURE

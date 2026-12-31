@@ -28,10 +28,26 @@ class Outcomes(unittest.TestCase):
         self.assertEqual(self.of(game_over=1, last_frame_ms=100), classify.GAME)
         self.assertEqual(self.of(last_frame_ms=100), classify.GAME)
         self.assertEqual(self.of(last_heart_ms=100, last_frame_ms=100), classify.LINUX)
-        self.assertEqual(self.of(alive=False), classify.MACHINE)
+        self.assertEqual(self.of(alive=False, last_heart_ms=100), classify.MACHINE)
+        self.assertEqual(self.of(alive=False), classify.SAME)  # it went off after the watch
 
     def test_a_tic_the_control_lacks_is_no_difference(self):
         self.assertEqual(self.of(frames={8: "aa", 99: "zz"}), classify.SAME)
+
+    def test_a_few_frames_of_static_are_a_dead_games_reused_pages(self):
+        control = {tic: "aa" for tic in range(8, 78)}
+        few = self.report(frames={8: "zz", 9: "zz"})
+        self.assertEqual(classify.outcome(few, control, 2000, True), classify.GAME)
+
+    def test_a_cause_that_cannot_be_true_is_left_out(self):
+        self.assertEqual(classify.cause(self.report(signal=11, code=0, message="starting up")), (11, ""))
+        self.assertEqual(classify.cause(self.report(signal=0, code=1, message="hello\nR_InitTextures: bad")), (0, "R_InitTextures: bad"))
+        self.assertEqual(classify.cause(self.report(signal=-3145672, code=1, message="x")), (0, ""))
+        self.assertEqual(classify.cause(self.report(signal=0, code=1, message="\0\x02k")), (0, ""))
+
+    def test_a_frame_one_watcher_missed_is_no_difference(self):
+        self.assertTrue(classify.same_picture(self.report(), self.report(frames={8: "aa"})))
+        self.assertFalse(classify.same_picture(self.report(), self.report(frames={8: "zz"})))
 
     def test_parse(self):
         report = self.report()

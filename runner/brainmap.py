@@ -168,6 +168,7 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
         if one["outcome"] != classify.SAME:
             (out / "clips" / f"{one['block']}.gz").write_bytes(clips.pack(one["clip"], frames))
             last.append(clips.last(one["clip"], frames))
+        signal, said = classify.cause(report)
         rows.append({
             "block": one["block"],
             "at": spot(one["block"], state["damage"]),
@@ -176,9 +177,8 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             "first": report.first,
             "heart": report.last_heart_ms,
             "frame": report.last_frame_ms,
-            "signal": report.signal,
-            # What it printed last is about its death only when it chose to end.
-            "said": report.message.splitlines()[-1][:160] if report.message and report.code and not report.signal else "",
+            "signal": signal,
+            "said": said,
         })
     (out / "clips" / "wall.gz").write_bytes(clips.wall(last))
     page = {
@@ -204,7 +204,7 @@ def repeated(state: dict, results: list[dict], count: int) -> dict:
     return {
         "pages": len(pairs),
         "same_outcome": sum(one["outcome"] == other["outcome"] for one, other in pairs),
-        "same_frames": sum(one["report"].frames == other["report"].frames for one, other in pairs),
+        "same_picture": sum(classify.same_picture(one["report"], other["report"]) for one, other in pairs),
     }
 
 

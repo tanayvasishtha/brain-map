@@ -83,7 +83,7 @@ class Clips(unittest.TestCase):
 class Held(unittest.TestCase):
     NM = "0000000000401000 0000000000001800 T R_DrawColumn\n0000000000572000 0000000000014c00 B visplanes\n"
     IOMEM = "00100000-07ffffff : System RAM\n  01000000-01001fff : Kernel code\n  01002000-01002fff : Kernel data\n"
-    KALLSYMS = "ffffffff81000000 T _text\nffffffff81001000 T schedule\nffffffffc0000000 t other\t[module]\n"
+    KALLSYMS = "ffffffff81000000 T _text\nffffffff81001000 T schedule\nffffffff81002000 t setup_once\nffffffffc0000000 t other\t[module]\n"
     TOLD = """page 5 4198400 game /guest
 page 6 5709824 game /guest
 page 7 9000960 game [heap]

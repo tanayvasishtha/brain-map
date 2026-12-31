@@ -80,8 +80,10 @@ def kernel(kallsyms: str, iomem: str) -> tuple[Names, int, int]:
     base = where.get("_text", 0)
     if not base:
         return Names([]), low, high
-    found = sorted((int(address, 16) - base + spans["Kernel code"][0], name) for address, kind, name in rows if kind in "tT")
-    ends = [at for at, _ in found[1:]] + [spans["Kernel code"][1]]
+    first, last = spans["Kernel code"]
+    found = sorted((int(address, 16) - base + first, name) for address, kind, name in rows if kind in "tT")
+    found = [(at, name) for at, name in found if first <= at <= last]  # start-up code lies outside, and is gone by now
+    ends = [at for at, _ in found[1:]] + [last + 1]
     return Names([(at, min(end - at, PAGE * 16), name) for (at, name), end in zip(found, ends) if end > at]), low, high
 
 

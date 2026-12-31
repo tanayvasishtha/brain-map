@@ -223,6 +223,13 @@ def repeated(state: dict, results: list[dict], count: int) -> dict:
         "pages": len(pairs),
         "same_outcome": sum(one["outcome"] == other["outcome"] for one, other in pairs),
         "same_picture": sum(classify.same_picture(one["report"], other["report"]) for one, other in pairs),
+        "differed": [
+            {"page": one["block"], "outcomes": [one["outcome"], other["outcome"]],
+             "tics": [len(one["report"].frames), len(other["report"].frames)],
+             "from": classify.first_difference(one["report"], other["report"].frames)}
+            for one, other in pairs
+            if one["outcome"] != other["outcome"] or not classify.same_picture(one["report"], other["report"])
+        ],
     }
 
 

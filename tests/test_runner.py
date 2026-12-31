@@ -6,6 +6,7 @@ import unittest.mock
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "runner"))
 import classify  # noqa: E402
 import clips  # noqa: E402
+import cluster  # noqa: E402
 
 TEXT = "job b3-1\nfirst 7\nlast_heart_ms 1990\nlast_frame_ms 1980\ngame_over 0\nsignal 0\ncode 0\nmessage 6261640a\nframe 8 aa\nframe 9 bb\ntouched 1,5\n"
 CONTROL = {8: "aa", 9: "bb"}

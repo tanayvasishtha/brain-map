@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Builds the patched vmm and the guest, and fetches the game: infra/build.sh
+# With the word test, runs the patch's own tests instead of building the vmm.
 # Needs clang, git, curl, python3, protoc and a Rust toolchain.
 set -euo pipefail
 version=${VIRTAX_VERSION:-0.1.29}
@@ -17,6 +18,9 @@ fi
 bash "$here/guest/build.sh" doomgeneric guest
 python3 "$here/patch/apply.py" virtax
 cd virtax
-cargo test --release -p virtax-vmm --lib brainmap
+if [ "${1:-}" = test ]; then
+    cargo test -p virtax-vmm --lib brainmap
+    exit
+fi
 cargo build --release -p virtax-vmm
 cp target/release/virtax-vmm ../virtax-vmm

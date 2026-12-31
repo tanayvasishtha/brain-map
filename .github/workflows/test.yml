@@ -1,0 +1,19 @@
+name: test
+on:
+  push:
+    paths: [patch/**, guest/**, runner/**, tests/**, infra/build.sh, .github/workflows/test.yml]
+permissions:
+  contents: read
+jobs:
+  runner:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_runner.py
+  patch:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
+          infra/build.sh test

@@ -82,8 +82,12 @@ sudo test -x "$vmm" || fail "no virtax-vmm beside $worker"
 sudo install -m 755 "$patched" "$vmm.new"
 sudo mv "$vmm.new" "$vmm"
 sudo install -d -o "$USER" /run/brainmap
-# A worker keeps spare vmms ready. They are of the old program until it starts again.
-sudo systemctl restart "$(ps -o unit= -p "$(pgrep -xo virtax-worker)" | xargs)"
+# The worker keeps a spare vmm ready, and the spare outlives the worker. This cluster
+# is new and has no machine yet, so every vmm that runs now is a spare of the old program.
+unit=$(ps -o unit= -p "$(pgrep -xo virtax-worker)" | xargs)
+sudo systemctl stop "$unit"
+sudo pkill -x virtax-vmm || true
+sudo systemctl start "$unit"
 
 cat > env <<ENV
 export VIRTAX_API=$address

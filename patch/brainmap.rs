@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::FileExt;
+use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -128,6 +128,13 @@ impl Screen {
         let whole = number(guest, self.status)? == ended && number(guest, self.status + 8)? == ended;
         Ok(whole.then_some((ended, frame)))
     }
+}
+
+/// The vmm runs as root and lets nobody read what it writes. The runner does
+/// not run as root, and has to read these.
+fn leave(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    fs::write(path, bytes)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o644))
 }
 
 fn hash(bytes: &[u8]) -> u64 {
@@ -272,7 +279,7 @@ impl Watch {
             bytes.extend(tic.to_le_bytes());
             bytes.extend(frame);
         }
-        fs::write(done.join(format!("{}.frames", self.machine)), bytes)?;
+        leave(&done.join(format!("{}.frames", self.machine)), &bytes)?;
 
         // Text for the runner: hex keeps the guest's words from ending a line.
         let mut text = Vec::new();
@@ -294,7 +301,7 @@ impl Watch {
         }
         // Renamed into place, so the runner never reads half a report.
         let part = done.join(format!(".{}", self.machine));
-        fs::write(&part, text)?;
+        leave(&part, &text)?;
         fs::rename(part, done.join(format!("{}.txt", self.machine)))?;
         Ok(())
     }

@@ -50,7 +50,7 @@ jobs:
       - name: What the worker said
         if: failure()
         run: |
-          sudo journalctl -u 'virtax*' -n 300 --no-pager || true
+          sudo journalctl -u 'virtax*' --no-pager | grep -E 'WARN|ERROR|brain map' | tail -n 80 || true
           sudo find /run /var/lib/virtax -name '*.log' -newer .virtax/env 2>/dev/null | head -5 | xargs -r sudo tail -n 60
       - uses: actions/upload-artifact@v4
         if: always()

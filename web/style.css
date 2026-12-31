@@ -19,7 +19,7 @@
 html, body { height: 100%; }
 body {
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
   background: var(--night);
   color: var(--ink);
   font: 400 1rem/1.35 "Familjen Grotesk", system-ui, sans-serif;
@@ -31,7 +31,19 @@ body {
 #wall.dragging { cursor: grabbing; }
 #wall:focus-visible { outline: 0; } /* the wall draws its own mark round the chosen screen */
 
-footer { background: var(--paper); padding: 0 clamp(1rem, 2vw, 2rem); }
+footer { grid-column: 1 / -1; background: var(--paper); padding: 0 clamp(1rem, 2vw, 2rem); }
+#parts { width: 21rem; overflow-y: auto; background: var(--paper); padding: 1.5rem 1rem 1rem; border-bottom: 1px solid var(--line); }
+#parts h2, #parts p { padding: 0 0.75rem; }
+#parts p { color: var(--soft); margin: 0.4rem 0 0.9rem; text-wrap: pretty; }
+#ranks button { display: grid; grid-template-columns: 1fr auto; row-gap: 0.3rem; width: 100%; padding: 0.55rem 0.75rem; border-radius: 5px; text-align: left; font-weight: 400; }
+#ranks button:hover { background: #d9dde9; }
+#ranks b, #ranks strong { font-size: 1.0625rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+#ranks i { grid-column: 1 / -1; display: flex; height: 0.5rem; }
+#ranks u { flex-basis: 0; }
+#ranks span { grid-column: 1 / -1; color: var(--soft); font-size: 0.875rem; }
+#ranks button[aria-pressed="true"] { background: var(--ink); color: #fff; }
+#ranks button[aria-pressed="true"] span { color: #c9cde2; }
+
 footer section { display: flex; align-items: center; gap: clamp(1rem, 2.4vw, 2.5rem); min-height: 6.5rem; }
 
 h1 { font-size: 2.75rem; font-weight: 700; line-height: 1; letter-spacing: -0.04em; white-space: nowrap; }
@@ -47,7 +59,10 @@ button:active { transform: scale(0.97); }
 .primary:disabled { opacity: 0.35; cursor: default; }
 
 #legend { display: flex; margin-left: auto; }
-#legend + .primary { margin-left: 0; }
+#matters { padding: 0 1rem; border-radius: 5px; box-shadow: inset 0 0 0 1.5px var(--line); }
+#matters:hover { box-shadow: inset 0 0 0 1.5px var(--ink); }
+#matters[aria-expanded="true"] { background: var(--ink); color: #fff; box-shadow: none; }
+#legend ~ .primary { margin-left: 0; }
 #legend button { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; column-gap: 0.5rem; text-align: left; padding: 0.35rem 0.9rem; border-radius: 5px; font-weight: 400; }
 #legend button:hover { background: #d9dde9; }
 #legend button[aria-pressed="true"] { background: var(--ink); color: #fff; }
@@ -73,16 +88,21 @@ dd { font-weight: 600; max-width: 21em; white-space: nowrap; overflow: hidden; t
   #intro { flex: 1 1 20rem; }
   #legend, .looks { margin-left: 0; }
   #legend { margin-inline: -0.9rem; }
-  .primary, #legend + .primary, .looks + .primary { margin-left: auto; }
+  .primary, #legend ~ .primary, .looks + .primary { margin-left: auto; }
 }
 @media (max-width: 640px) {
+  body { grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr); }
+  #parts { width: auto; height: 38vh; padding-top: 1rem; }
+  body:has(#parts:not([hidden])) :is(#title, #intro, #legend) { display: none; }
+  body:has(#closeup:not([hidden])) #parts { display: none; }
   h1 { font-size: 2.125rem; }
   h2 { font-size: 1.375rem; flex-basis: 100%; order: -1; }
   dl { flex: 0 0 100%; grid: auto-flow / auto 1fr; gap: 0.2rem 0.9rem; align-items: baseline; }
   dd { max-width: none; white-space: normal; }
   #intro { flex-basis: 100%; }
-  #legend button { padding: 0.35rem 0.6rem; }
-  #legend { margin-inline: -0.6rem; }
-  .primary, #legend + .primary, .looks + .primary { width: 100%; }
+  #legend button { padding: 0.35rem 0.5rem; column-gap: 0.35rem; }
+  #legend { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; flex: 1 0 100%; margin-inline: -0.5rem; }
+  #matters { width: 100%; }
+  .primary, #legend ~ .primary, .looks + .primary { width: 100%; }
   .looks button { padding: 0 0.75rem; font-size: 0.9375rem; }
 }

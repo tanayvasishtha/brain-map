@@ -1,4 +1,4 @@
-import { HEIGHT, WIDTH, draw, loadClip, loadWall, ramp, screen } from "./clips.js";
+import { HEIGHT, WIDTH, draw, loadClip, loadWall, ramp, screen, streamClip } from "./clips.js";
 
 const TICS_PER_SECOND = 35;
 const CALM_S = 0.9; // the captured instant, whole, before the damage
@@ -27,7 +27,9 @@ let folder, page, control, tics, sheet, byMoment;
 let columns = 1;
 let marked = null; // the tile under the pointer or the keyboard
 let open = null; // the tile that fills the view
-let only = null;
+let only = null; // the outcome to light up
+let onlyPart = null; // and the part of the machine
+let ready = false;
 let unbroken = false;
 let difference = false;
 let began = performance.now();
@@ -168,7 +170,7 @@ function drawStrip(width, height, edges, gap) {
 const ruins = new OffscreenCanvas(1, 1);
 const drawnRuins = { key: "", count: 0 };
 function drawRuins(width, height, step, box) {
-  const key = [width, height, view.x, view.y, view.width, columns, only].join();
+  const key = [width, height, view.x, view.y, view.width, columns].join();
   const ink = ruins.getContext("2d");
   const next = byMoment[drawnRuins.count - 1];
   if (drawnRuins.key !== key || (next && next.moment > step)) {
@@ -181,12 +183,25 @@ function drawRuins(width, height, step, box) {
     const row = byMoment[drawnRuins.count++];
     const [x, y, w, h] = box(row.index);
     if (x > width || y > height || x + w < 0 || y + h < 0) continue;
-    ink.globalAlpha = 1;
     ink.fillStyle = NIGHT;
     ink.fillRect(x, y, w, h);
-    ink.globalAlpha = only && only !== row.outcome ? DIM : 1;
     ink.drawImage(sheet.sheet, ...row.place, x, y, w, h);
   }
+}
+
+// What a filter leaves out lies under this.
+const veil = new OffscreenCanvas(1, 1);
+let drawnVeil = "";
+const lit = (row) => (!only || only === row.outcome) && (!onlyPart || onlyPart === row.part);
+function drawVeil(width, height, box) {
+  const key = [width, height, view.x, view.y, view.width, columns, only, onlyPart].join();
+  if (key === drawnVeil) return;
+  drawnVeil = key;
+  Object.assign(veil, { width, height });
+  const ink = veil.getContext("2d");
+  ink.fillStyle = NIGHT;
+  ink.globalAlpha = 1 - DIM;
+  page.blocks.forEach((row, index) => lit(row) || ink.fillRect(...box(index)));
 }
 
 function paint(step) {
@@ -217,23 +232,27 @@ function paint(step) {
   const far = view.width < LIVE_FROM && view.x >= 0 && open === null;
   if (far) {
     drawStrip(wide, Math.ceil(height * scale) - gap, across, gap);
-    pen.globalAlpha = only && only !== "same" ? DIM : 1;
     for (let row = 0; row < rows(); row++) {
       const [top, bottom] = down(row);
       const count = Math.min(columns, page.blocks.length - row * columns);
       const end = across(count - 1)[1];
       pen.drawImage(strip, 0, 0, end, bottom - top - gap, 0, top, end, bottom - top - gap);
     }
-    pen.globalAlpha = 1;
-    drawRuins(wide, high, step, box);
-    pen.drawImage(ruins, 0, 0);
+    if (ready) {
+      drawRuins(wide, high, step, box);
+      pen.drawImage(ruins, 0, 0);
+    }
+    if (only || onlyPart) {
+      drawVeil(wide, high, box);
+      pen.drawImage(veil, 0, 0);
+    }
   }
   for (const index of far ? [] : tiles) {
     const row = page.blocks[index];
     const calmNow = index !== open && !broken(row, step);
     const [x, y, w, h] = box(index);
     if (live.has(index)) live.get(index).used = performance.now();
-    pen.globalAlpha = only && only !== row.outcome && index !== open ? DIM : 1;
+    pen.globalAlpha = index === open || lit(row) ? 1 : DIM;
     if (index === open) {
       const entry = live.get(index);
       const frame = !unbroken && entry?.clip ? frameAt(entry, tic) : whole;
@@ -332,9 +351,10 @@ function hold(held) {
 }
 
 function breakOne() {
-  const kinds = only && only !== "same" ? [only] : ["picture", "picture", "picture", "game", "linux"].filter((kind) => page.blocks.some((row) => row.outcome === kind));
+  const among = page.blocks.filter((row) => row.index !== open && lit(row));
+  const kinds = ["picture", "picture", "picture", "game", "linux"].filter((kind) => among.some((row) => row.outcome === kind));
   const kind = kinds[Math.floor(Math.random() * kinds.length)];
-  const some = page.blocks.flatMap((row, index) => (row.outcome === kind && index !== open ? [index] : []));
+  const some = among.filter((row) => !kind || row.outcome === kind).map((row) => row.index);
   if (some.length) show(some[Math.floor(Math.random() * some.length)]);
 }
 
@@ -350,6 +370,7 @@ function at(event) {
 
 function listen() {
   const fingers = new Map();
+  let resting;
   let travelled = 0;
   canvas.onpointerdown = (event) => {
     canvas.setPointerCapture(event.pointerId);
@@ -360,7 +381,12 @@ function listen() {
     const here = at(event);
     const before = fingers.get(event.pointerId);
     if (!before) {
-      if (marked !== here.index) (marked = here.index), (drawn = null);
+      if (marked === here.index) return;
+      marked = here.index;
+      drawn = null;
+      // A pointer that rests on a screen may open it: its recording is fetched by then.
+      clearTimeout(resting);
+      if (marked !== null && open === null) resting = setTimeout(() => marked === here.index && want(marked), 90);
       return;
     }
     travelled += Math.hypot(here.x - before.x, here.y - before.y);
@@ -429,6 +455,59 @@ function listen() {
   }).observe(canvas);
 }
 
+// ---- which parts of the machine matter
+
+const PARTS = [
+  ["Doom's code", /^Doom's code/],
+  ["Doom's pictures", /^(Picture of|Sprite|Floor picture|Wall picture)/],
+  ["The level", /^The level/],
+  ["Doom's other data", /^Doom/],
+  ["Linux's code", /^Linux's code/],
+  ["Page tables", /^A page table/],
+  ["Linux's data", /^Linux/],
+  ["Other programs", /^(Another program|The process)/],
+  ["Files", /^A piece of a file/],
+];
+const partOf = (row) => PARTS.find(([, form]) => form.test(row.held ?? ""))?.[0] ?? null;
+const FATAL = ["machine", "linux", "game"];
+
+function parts() {
+  const found = PARTS.map(([name]) => ({ name, rows: page.blocks.filter((row) => row.part === name) })).filter(({ rows }) => rows.length);
+  if (!found.length) return; // a map from before the pages had names
+  for (const part of found) part.fatal = part.rows.filter((row) => FATAL.includes(row.outcome)).length / part.rows.length;
+  found.sort((one, other) => other.fatal - one.fatal);
+  const buttons = found.map(({ name, rows, fatal }) => {
+    const button = document.createElement("button");
+    button.setAttribute("aria-pressed", "false");
+    const [title, share, bar, size] = ["b", "strong", "i", "span"].map((tag) => document.createElement(tag));
+    title.textContent = name;
+    share.textContent = `${Math.round(fatal * 100)}%`;
+    size.textContent = `${rows.length.toLocaleString("en")} ${rows.length === 1 ? "page" : "pages"}`;
+    for (const kind of [...FATAL, "picture", "same"]) {
+      const piece = document.createElement("u");
+      piece.style.cssText = `flex-grow: ${rows.filter((row) => row.outcome === kind).length}; background: ${OUTCOMES[kind].mark}`;
+      bar.append(piece);
+    }
+    button.append(title, share, bar, size);
+    button.onclick = () => {
+      onlyPart = onlyPart === name ? null : name;
+      for (const other of buttons) other.setAttribute("aria-pressed", String(other === button && onlyPart === name));
+      drawn = null;
+    };
+    return button;
+  });
+  $("ranks").replaceChildren(...buttons);
+  $("matters").hidden = false;
+  $("matters").onclick = () => {
+    const shut = ($("parts").hidden = !$("parts").hidden);
+    $("matters").setAttribute("aria-expanded", String(!shut));
+    if (!shut) return;
+    onlyPart = null;
+    for (const button of buttons) button.setAttribute("aria-pressed", "false");
+    drawn = null;
+  };
+}
+
 function legend() {
   const buttons = Object.entries(OUTCOMES).flatMap(([kind, { label, mark }]) => {
     const count = page.blocks.filter((row) => row.outcome === kind).length;
@@ -440,6 +519,7 @@ function legend() {
     button.children[1].textContent = count.toLocaleString("en");
     button.children[2].textContent = label;
     button.onclick = () => {
+      if (!ready) return;
       only = only === kind ? null : kind;
       for (const other of buttons) other.setAttribute("aria-pressed", String(other === button && only === kind));
       drawn = null;
@@ -449,40 +529,55 @@ function legend() {
   $("legend").replaceChildren(...buttons);
 }
 
-async function start() {
-  // The real map if there is one, and the preview if not.
-  for (folder of ["data", "preview"]) {
-    const answer = await fetch(`${folder}/map.json`);
-    if (answer.ok) {
-      page = await answer.json();
-      break;
-    }
-  }
-  if (!page) return void ($("intro").textContent = "There is no map here yet. Run runner/brainmap.py map to make one.");
-  const changed = page.blocks.filter((row) => row.outcome !== "same");
-  [control, sheet] = await Promise.all([
-    loadClip(`${folder}/clips/control.gz`),
-    loadWall(`${folder}/clips/wall.gz`, changed.map((row) => OUTCOMES[row.outcome].tint)),
-  ]);
-  changed.forEach((row, index) => (row.place = sheet.places[index]));
-  tics = [...control.keys()].sort((one, other) => one - other);
-  page.blocks.forEach((row, index) => Object.assign(row, { index, moment: momentOf(row) }));
-  byMoment = changed.sort((one, other) => one.moment - other.moment);
+// ---- the start
+
+function shown(map, frames) {
+  if (!map || !frames || ready) return;
+  // One frame is here: the wall stands still on it until the rest has arrived.
+  [page, control] = [map, frames];
+  tics = [...frames.keys()];
   const count = page.blocks.length.toLocaleString("en");
   $("intro").textContent = page.sample
     ? `Preview from a plain Linux process, not virtax. ${count} runs of one game, each with ${page.damage} bytes of its memory wrecked.`
     : `${count} copies of one running computer, taken at the same instant. In each, a different 4 KiB page of its memory is wrecked.`;
   legend();
-  $("break").disabled = false;
   Object.assign(view, whole());
+  paint(-1);
+}
+
+async function load(from) {
+  let map, frames;
+  const whole = streamClip(`${from}/clips/control.gz`, (some) => shown(map, (frames = some)));
+  const packed = fetch(`${from}/clips/wall.gz`);
+  for (const other of [whole, packed]) other.catch(() => {}); // told below, once
+  const answer = await fetch(`${from}/map.json`);
+  if (!answer.ok) return false;
+  map = await answer.json();
+  shown(map, frames);
+  folder = from;
+  const changed = map.blocks.filter((row) => row.outcome !== "same");
+  [control, sheet] = await Promise.all([whole, loadWall(packed, changed.map((row) => OUTCOMES[row.outcome].tint))]);
+  changed.forEach((row, index) => (row.place = sheet.places[index]));
+  tics = [...control.keys()].sort((one, other) => one - other);
+  map.blocks.forEach((row, index) => Object.assign(row, { index, moment: momentOf(row), part: partOf(row) }));
+  byMoment = changed.sort((one, other) => one.moment - other.moment);
+  ready = true;
+  return true;
+}
+
+async function start() {
+  // The real map if there is one, and the preview if not.
+  if (!(await load("data")) && !(await load("preview")))
+    return void ($("intro").textContent = "There is no map here yet. Run runner/brainmap.py map to make one.");
+  parts();
+  $("break").disabled = false;
   listen();
   began = performance.now();
   requestAnimationFrame(tick);
-  const asked = page.blocks.findIndex((row) => `#${row.block}` === location.hash);
-  if (asked >= 0) show(asked);
+  const asked = () => page.blocks.findIndex((row) => `#${row.block}` === location.hash);
+  if (asked() >= 0) show(asked());
   addEventListener("hashchange", () => {
-    const index = page.blocks.findIndex((row) => `#${row.block}` === location.hash);
-    if (index >= 0) show(index);
+    if (asked() >= 0) show(asked());
     else if (open !== null) close();
   });
 }

@@ -6,14 +6,45 @@ const COLOURS = 768;
 const FRAME = COLOURS + WIDTH * HEIGHT;
 const TILE = { width: WIDTH / 4, height: HEIGHT / 4 };
 
-async function unzip(url) {
-  const answer = await fetch(url);
-  if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+async function unzip(asked) {
+  const answer = await asked;
+  if (!answer.ok) throw new Error(`${answer.url}: ${answer.status}`);
   return new Uint8Array(await new Response(answer.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
+// The undamaged recording, handed over while it still arrives: `first` is called as soon
+// as one frame is here, and the wall can be drawn from that.
+export async function streamClip(url, first) {
+  const answer = await fetch(url);
+  if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
+  const reader = answer.body.pipeThrough(new DecompressionStream("gzip")).getReader();
+  const frames = new Map();
+  const [head, record] = [4, 4 + FRAME];
+  let bytes = new Uint8Array(head);
+  let [filled, count] = [0, 0];
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    for (let from = 0; from < value.length; ) {
+      const part = value.subarray(from, from + bytes.length - filled);
+      bytes.set(part, filled);
+      filled += part.length;
+      from += part.length;
+      if (filled < bytes.length) break;
+      const number = new DataView(bytes.buffer).getUint32(0, true);
+      if (!count) count = number;
+      else frames.set(number, bytes.subarray(4));
+      if (frames.size === 1) first(frames);
+      bytes = new Uint8Array(record);
+      filled = 0;
+    }
+  }
+  if (frames.size !== count) throw new Error(`${url}: ${frames.size} of ${count} frames`);
+  return frames;
+}
+
 export async function loadClip(url, control) {
-  const bytes = await unzip(url);
+  const bytes = await unzip(fetch(url));
   const view = new DataView(bytes.buffer);
   const frames = new Map();
   for (let index = 0, count = view.getUint32(0, true); index < count; index++) {
@@ -81,8 +112,8 @@ export function draw(target, frame, tint, against) {
 }
 
 // One sheet with the last picture of every copy that changed, written in one go.
-export async function loadWall(url, tints) {
-  const bytes = await unzip(url);
+export async function loadWall(answer, tints) {
+  const bytes = await unzip(answer);
   const record = COLOURS + TILE.width * TILE.height;
   const across = Math.max(1, Math.ceil(Math.sqrt(tints.length)));
   const { canvas: sheet, pen, image } = screen(across * TILE.width, Math.max(1, Math.ceil(tints.length / across)) * TILE.height);

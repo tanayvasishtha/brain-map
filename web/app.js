@@ -1,0 +1,391 @@
+import { HEIGHT, WIDTH, draw, loadClip, loadWall, ramp, screen } from "./clips.js";
+
+const TICS_PER_SECOND = 35;
+const HOLD_S = 2.2; // the wall rests on the damage before it plays again
+const LIVE_FROM = 110; // a tile this wide plays its own recording
+const MOST_LIVE = 48;
+
+const OUTCOMES = {
+  same: { label: "No change", mark: "#6d74a3", verdict: () => "Nothing happened. The game never noticed." },
+  picture: { label: "Glitched", mark: "#ff7a1a", tint: ramp([[70, 20, 0], [255, 170, 84]]), verdict: (row) => `The game glitched ${after(row)} and kept playing.` },
+  game: { label: "Game died", mark: "#ee2f78", tint: ramp([[58, 2, 28], [255, 120, 170]]), verdict: (row) => `The game died ${lived(row.frame)}. Linux kept running.` },
+  linux: { label: "Linux died", mark: "#59c9ff", tint: ramp([[4, 40, 74], [196, 240, 255]]), verdict: (row) => `Linux died ${lived(row.heart)}.` },
+  machine: { label: "Machine stopped", mark: "#ffc83d", tint: ramp([[66, 34, 0], [255, 214, 92]]), verdict: () => "The whole machine stopped." },
+};
+const QUIET = ramp([[13, 15, 34], [138, 147, 205]]);
+const SIGNALS = { 4: "Illegal instruction", 6: "Aborted", 7: "Bus error", 8: "Division by zero", 11: "Segmentation fault" };
+
+const $ = (id) => document.getElementById(id);
+const canvas = $("wall");
+const pen = canvas.getContext("2d", { alpha: false });
+const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+let folder, page, control, tics, sheet;
+let columns = 1;
+let marked = null; // the tile under the pointer or the keyboard
+let open = null; // the tile that fills the view
+let only = null;
+let unbroken = false;
+let difference = false;
+let began = performance.now();
+let drawn = -1;
+const view = { x: 0, y: 0, width: 100 }; // the wall's left, top and one tile's width, in CSS pixels
+let flight = null;
+const live = new Map(); // tile -> { clip, screen, used }
+const calmScreen = screen();
+const trueScreen = screen();
+
+const lived = (ms) => (ms < 30 ? "at once" : `after ${(ms / 1000).toFixed(2)}\u00a0s`);
+const after = (row) => (row.differs - row.first <= 1 ? "on the next frame" : `after ${row.differs - row.first} frames`);
+
+// ---- the camera
+
+const tileHeight = () => (view.width * HEIGHT) / WIDTH;
+const rows = () => Math.ceil(page.blocks.length / columns);
+
+function whole() {
+  const { clientWidth: wide, clientHeight: high } = canvas;
+  // As many columns as make the wall the window's own shape.
+  columns = Math.max(1, Math.round(Math.sqrt((page.blocks.length * wide * HEIGHT) / (high * WIDTH))));
+  const width = Math.min(wide / columns, (high * WIDTH) / HEIGHT / rows());
+  return { x: (wide - width * columns) / 2, y: (high - (width * HEIGHT * rows()) / WIDTH) / 2, width };
+}
+
+function closeTo(index) {
+  const { clientWidth: wide, clientHeight: high } = canvas;
+  const width = Math.min(wide * 0.92, (high * 0.86 * WIDTH) / HEIGHT);
+  const height = (width * HEIGHT) / WIDTH;
+  return { x: wide / 2 - ((index % columns) + 0.5) * width, y: high / 2 - (Math.floor(index / columns) + 0.5) * height, width };
+}
+
+function fly(to) {
+  if (calm) return void Object.assign(view, to), (flight = null), (drawn = -1);
+  // The point that stays still is found from both ends, so the zoom goes straight to the tile.
+  flight = { from: { ...view }, to, began: performance.now(), lasts: 520 };
+}
+
+function moveCamera(now) {
+  if (!flight) return false;
+  const part = Math.min(1, (now - flight.began) / flight.lasts);
+  const eased = 1 - (1 - part) ** 4;
+  const { from, to } = flight;
+  view.width = from.width * (to.width / from.width) ** eased;
+  const share = to.width === from.width ? eased : (view.width - from.width) / (to.width - from.width);
+  view.x = from.x + (to.x - from.x) * share;
+  view.y = from.y + (to.y - from.y) * share;
+  if (part === 1) flight = null;
+  return true;
+}
+
+function zoom(factor, x, y) {
+  flight = null;
+  const least = whole().width;
+  const width = Math.min(canvas.clientWidth * 1.5, Math.max(least, view.width * factor));
+  if (width === least) return Object.assign(view, whole()), (drawn = -1);
+  view.x = x - ((x - view.x) * width) / view.width;
+  view.y = y - ((y - view.y) * width) / view.width;
+  view.width = width;
+  drawn = -1;
+}
+
+// ---- the picture
+
+// A copy looks like the undamaged one until its own moment comes.
+function broken(row, step) {
+  if (row.outcome === "same") return false;
+  const moment = row.outcome === "picture" ? row.differs - tics[0] : (row.outcome === "linux" ? row.heart : row.frame) * TICS_PER_SECOND / 1000;
+  return step >= moment;
+}
+
+function visible() {
+  const height = tileHeight();
+  const [left, right] = [Math.max(0, Math.floor(-view.x / view.width)), Math.min(columns - 1, Math.floor((canvas.clientWidth - view.x) / view.width))];
+  const [top, bottom] = [Math.max(0, Math.floor(-view.y / height)), Math.min(rows() - 1, Math.floor((canvas.clientHeight - view.y) / height))];
+  const tiles = [];
+  for (let row = top; row <= bottom; row++)
+    for (let column = left; column <= right; column++) if (row * columns + column < page.blocks.length) tiles.push(row * columns + column);
+  return tiles;
+}
+
+function want(index) {
+  const row = page.blocks[index];
+  if (row.outcome === "same" || live.has(index)) return;
+  const entry = { clip: null, screen: screen(), used: performance.now() };
+  live.set(index, entry);
+  loadClip(`${folder}/clips/${row.block}.gz`, control).then((clip) => {
+    entry.clip = clip;
+    entry.last = [...clip.keys()].sort((one, other) => one - other);
+    drawn = -1;
+  }, () => live.delete(index));
+  if (live.size > MOST_LIVE) {
+    const [oldest] = [...live].filter(([other]) => other !== open).sort(([, one], [, other]) => one.used - other.used)[0];
+    live.delete(oldest);
+  }
+}
+
+const frameAt = (entry, tic) => entry.clip.get(tic) ?? entry.clip.get(entry.last.findLast((other) => other <= tic));
+
+function paint(step) {
+  const scale = devicePixelRatio;
+  const [wide, high] = [Math.round(canvas.clientWidth * scale), Math.round(canvas.clientHeight * scale)];
+  if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
+  pen.setTransform(1, 0, 0, 1, 0, 0);
+  pen.fillStyle = "#0d0f22";
+  pen.fillRect(0, 0, wide, high);
+  pen.imageSmoothingEnabled = view.width * scale < WIDTH;
+  pen.imageSmoothingQuality = "medium";
+
+  const tic = tics[step];
+  const whole = control.get(tic);
+  draw(calmScreen, whole, QUIET);
+  const tiles = visible();
+  const near = view.width >= LIVE_FROM && tiles.length <= MOST_LIVE;
+  const gap = Math.max(1, Math.round(view.width * scale * 0.012));
+  const height = tileHeight();
+  for (const index of tiles) {
+    const row = page.blocks[index];
+    // Edges are rounded one by one, so that no seam opens between tiles.
+    const x = Math.round((view.x + (index % columns) * view.width) * scale);
+    const y = Math.round((view.y + Math.floor(index / columns) * height) * scale);
+    const w = Math.round((view.x + ((index % columns) + 1) * view.width) * scale) - x - gap;
+    const h = Math.round((view.y + (Math.floor(index / columns) + 1) * height) * scale) - y - gap;
+    pen.globalAlpha = only && only !== row.outcome && index !== open ? 0.16 : 1;
+    if (index === open) {
+      const entry = live.get(index);
+      const frame = !unbroken && entry?.clip?.size ? frameAt(entry, tic) ?? whole : whole;
+      draw(trueScreen, frame, null, difference && !unbroken ? whole : null);
+      pen.drawImage(trueScreen.canvas, x, y, w, h);
+    } else if (!broken(row, step)) {
+      pen.drawImage(calmScreen.canvas, x, y, w, h);
+    } else {
+      const entry = near ? live.get(index) : null;
+      const frame = entry?.clip?.size && frameAt(entry, tic);
+      if (frame) {
+        entry.used = performance.now();
+        draw(entry.screen, frame, row.outcome === "picture" ? null : OUTCOMES[row.outcome].tint); // a glitch is worth its true colours
+        pen.drawImage(entry.screen.canvas, x, y, w, h);
+      } else {
+        pen.drawImage(sheet.sheet, ...row.place, x, y, w, h);
+      }
+    }
+    if (near) want(index);
+    if (index === marked && index !== open) {
+      const line = Math.max(2, Math.round(2.5 * scale));
+      pen.globalAlpha = 1;
+      pen.lineWidth = line;
+      pen.strokeStyle = "#fff";
+      pen.strokeRect(x - line / 2, y - line / 2, w + line, h + line);
+    }
+  }
+  pen.globalAlpha = 1;
+}
+
+function tick(now) {
+  const moved = moveCamera(now);
+  const last = tics.length - 1;
+  let step = Math.max(0, Math.floor(((now - began) / 1000) * TICS_PER_SECOND));
+  if (step > last + HOLD_S * TICS_PER_SECOND) {
+    began = now;
+    step = 0;
+  }
+  step = calm && open === null ? last : Math.min(step, last);
+  if (moved || step !== drawn) {
+    paint(step);
+    drawn = step;
+  }
+  requestAnimationFrame(tick);
+}
+
+// ---- opening one screen
+
+function show(index) {
+  open = marked = index;
+  const row = page.blocks[index];
+  want(index);
+  began = performance.now();
+  fly(closeTo(index));
+  $("overview").hidden = true;
+  $("closeup").hidden = false;
+  $("verdict").textContent = OUTCOMES[row.outcome].verdict(row);
+  const facts = [[`${page.damage} bytes wrecked at`, `0x${row.at.toString(16).padStart(7, "0")}`]];
+  if (row.signal) facts.push(["Killed by", SIGNALS[row.signal] ?? `Signal ${row.signal}`]);
+  if (row.said && row.outcome === "game") facts.push(["Its last words", row.said]);
+  $("facts").replaceChildren(...facts.flatMap((pair) => pair.map((text, part) => {
+    const line = document.createElement(part ? "dd" : "dt");
+    line.textContent = text;
+    return line;
+  })));
+  const same = row.outcome === "same";
+  $("unbroken").hidden = $("difference").hidden = same;
+  history.replaceState(null, "", `#${row.block}`);
+}
+
+function close() {
+  open = null;
+  began = performance.now();
+  fly(whole());
+  $("overview").hidden = false;
+  $("closeup").hidden = true;
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
+function breakOne() {
+  const kinds = only && only !== "same" ? [only] : ["picture", "picture", "game", "linux"].filter((kind) => page.blocks.some((row) => row.outcome === kind));
+  const kind = kinds[Math.floor(Math.random() * kinds.length)];
+  const some = page.blocks.flatMap((row, index) => (row.outcome === kind && index !== open ? [index] : []));
+  if (some.length) show(some[Math.floor(Math.random() * some.length)]);
+}
+
+// ---- hands
+
+function at(event) {
+  const box = canvas.getBoundingClientRect();
+  const [x, y] = [event.clientX - box.left, event.clientY - box.top];
+  const [column, row] = [Math.floor((x - view.x) / view.width), Math.floor((y - view.y) / tileHeight())];
+  const index = row * columns + column;
+  return { x, y, index: column >= 0 && column < columns && page.blocks[index] ? index : null };
+}
+
+function listen() {
+  const fingers = new Map();
+  let travelled = 0;
+  canvas.onpointerdown = (event) => {
+    canvas.setPointerCapture(event.pointerId);
+    fingers.set(event.pointerId, at(event));
+    if (fingers.size === 1) travelled = 0;
+  };
+  canvas.onpointermove = (event) => {
+    const here = at(event);
+    const before = fingers.get(event.pointerId);
+    if (!before) {
+      if (marked !== here.index) (marked = here.index), (drawn = -1);
+      return;
+    }
+    travelled += Math.hypot(here.x - before.x, here.y - before.y);
+    if (fingers.size === 2) {
+      const [other] = [...fingers].filter(([id]) => id !== event.pointerId).map(([, place]) => place);
+      zoom(Math.hypot(here.x - other.x, here.y - other.y) / Math.max(1, Math.hypot(before.x - other.x, before.y - other.y)), other.x, other.y);
+    } else if (travelled > 6 && view.width > whole().width * 1.01) {
+      canvas.classList.add("dragging");
+      flight = null;
+      view.x += here.x - before.x;
+      view.y += here.y - before.y;
+      drawn = -1;
+    }
+    fingers.set(event.pointerId, here);
+  };
+  const lift = (event) => {
+    const alone = fingers.size === 1;
+    if (!fingers.delete(event.pointerId)) return;
+    canvas.classList.remove("dragging");
+    if (event.type === "pointerup" && alone && travelled <= 6) {
+      const { index } = at(event);
+      if (index === null || index === open) return open === null ? undefined : close();
+      show(index);
+    }
+  };
+  canvas.onpointerup = canvas.onpointercancel = lift;
+  canvas.onpointerleave = () => open === null && ((marked = null), (drawn = -1));
+  canvas.addEventListener("wheel", (event) => {
+    event.preventDefault();
+    const { x, y } = at(event);
+    zoom(Math.exp(-event.deltaY * 0.0016), x, y);
+    if (open !== null && view.width < closeTo(open).width * 0.6) {
+      open = null;
+      $("overview").hidden = false;
+      $("closeup").hidden = true;
+    }
+  }, { passive: false });
+
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && open !== null) return close();
+    if (event.target !== canvas) return;
+    if (event.key === "Enter" && marked !== null) return show(marked);
+    const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[event.key];
+    if (!move) return;
+    event.preventDefault();
+    const next = (marked ?? -move) + move;
+    if (!page.blocks[next]) return;
+    if (open !== null) return show(next);
+    marked = next;
+    drawn = -1;
+  });
+
+  $("break").onclick = $("next").onclick = breakOne;
+  $("back").onclick = close;
+  $("difference").onclick = (event) => {
+    difference = !difference;
+    event.currentTarget.setAttribute("aria-pressed", String(difference));
+    drawn = -1;
+  };
+  const hold = (held) => () => {
+    unbroken = held;
+    $("unbroken").classList.toggle("held", held);
+    drawn = -1;
+  };
+  const button = $("unbroken");
+  button.onpointerdown = hold(true);
+  button.onpointerup = button.onpointerleave = button.onpointercancel = button.onblur = button.onkeyup = hold(false);
+  button.onkeydown = (event) => (event.key === " " || event.key === "Enter") && hold(true)();
+  new ResizeObserver(() => {
+    Object.assign(view, whole());
+    if (open !== null) Object.assign(view, closeTo(open));
+    flight = null;
+    drawn = -1;
+  }).observe(canvas);
+}
+
+function legend() {
+  const buttons = Object.entries(OUTCOMES).flatMap(([kind, { label, mark }]) => {
+    const count = page.blocks.filter((row) => row.outcome === kind).length;
+    if (!count) return [];
+    const button = document.createElement("button");
+    button.style.setProperty("--mark", mark);
+    button.setAttribute("aria-pressed", "false");
+    button.append(document.createElement("i"), document.createElement("b"), document.createElement("span"));
+    button.children[1].textContent = count.toLocaleString("en");
+    button.children[2].textContent = label;
+    button.onclick = () => {
+      only = only === kind ? null : kind;
+      for (const other of buttons) other.setAttribute("aria-pressed", String(other === button && only === kind));
+      drawn = -1;
+    };
+    return [button];
+  });
+  $("legend").replaceChildren(...buttons);
+}
+
+async function start() {
+  // The real map if there is one, and the preview if not.
+  for (folder of ["data", "preview"]) {
+    const answer = await fetch(`${folder}/map.json`);
+    if (answer.ok) {
+      page = await answer.json();
+      break;
+    }
+  }
+  if (!page) throw new Error("no map");
+  const changed = page.blocks.filter((row) => row.outcome !== "same");
+  [control, sheet] = await Promise.all([
+    loadClip(`${folder}/clips/control.gz`),
+    loadWall(`${folder}/clips/wall.gz`, changed.map((row) => OUTCOMES[row.outcome].tint)),
+  ]);
+  changed.forEach((row, index) => (row.place = sheet.places[index]));
+  tics = [...control.keys()].sort((one, other) => one - other);
+  const count = page.blocks.length.toLocaleString("en");
+  $("intro").textContent = page.sample
+    ? `Preview from a plain Linux process, not virtax. ${count} runs of one game, each with ${page.damage} bytes of its memory wrecked.`
+    : `${count} copies of one running computer. Each had ${page.damage} bytes of its memory wrecked at the same instant.`;
+  legend();
+  Object.assign(view, whole());
+  listen();
+  began = performance.now();
+  requestAnimationFrame(tick);
+  const asked = page.blocks.findIndex((row) => `#${row.block}` === location.hash);
+  if (asked >= 0) show(asked);
+}
+
+start().catch((error) => {
+  console.error(error);
+  $("intro").textContent = "There is no map here yet. Run runner/brainmap.py map to make one.";
+});

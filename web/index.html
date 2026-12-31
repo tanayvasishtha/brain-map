@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d0f22">
+<title>Brain Map</title>
+<meta name="description" content="A wall of copies of one running computer. Each had a few bytes of its memory wrecked at the same instant.">
+<link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="style.css">
+
+<canvas id="wall" tabindex="0" role="application" aria-label="Wall of screens. Arrow keys move between them, Enter opens one, Escape goes back."></canvas>
+
+<footer>
+  <section id="overview">
+    <h1>Brain Map</h1>
+    <p id="intro">Loading the wall</p>
+    <div id="legend" role="group" aria-label="Light up one outcome"></div>
+    <button id="break" class="primary">Break one</button>
+  </section>
+
+  <section id="closeup" hidden>
+    <button id="back">Back to the wall</button>
+    <h2 id="verdict" aria-live="polite"></h2>
+    <dl id="facts"></dl>
+    <div class="looks">
+      <button id="unbroken">Hold to see it unbroken</button>
+      <button id="difference" aria-pressed="false">Only what changed</button>
+    </div>
+    <button id="next" class="primary">Break another</button>
+  </section>
+</footer>
+<script type="module" src="app.js"></script>
+</html>

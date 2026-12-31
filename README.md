@@ -11,7 +11,7 @@ It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virt
 1. One virtax machine boots with 128 MiB of memory and plays Freedoom's built-in demo. The game's clock is its frame counter, so every copy draws the same frame at the same tic.
 2. The runner captures a point of it, once.
 3. Undamaged copies run first. A restored machine's memory starts unmapped, so `/proc/self/pagemap` in its vmm lists the pages a copy used. Pages no copy used cannot change the outcome, so they are left out.
-4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites part of that page while every processor is still held.
+4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites that page with noise while every processor is still held.
 5. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
 6. Each copy is compared with undamaged copies, frame by frame.
 

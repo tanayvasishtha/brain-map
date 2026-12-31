@@ -246,7 +246,7 @@ function show(index) {
   $("overview").hidden = true;
   $("closeup").hidden = false;
   $("verdict").textContent = OUTCOMES[row.outcome].verdict(row);
-  const facts = [[`${page.damage} bytes wrecked at`, `0x${row.at.toString(16).padStart(7, "0")}`]];
+  const facts = [[`${page.damage.toLocaleString("en")} bytes wrecked at`, `0x${row.at.toString(16).padStart(7, "0")}`]];
   if (row.signal) facts.push(["Killed by", SIGNALS[row.signal] ?? `Signal ${row.signal}`]);
   if (row.said && row.outcome === "game") facts.push(["Its last words", row.said]);
   $("facts").replaceChildren(...facts.flatMap((pair) => pair.map((text, part) => {
@@ -414,7 +414,7 @@ async function start() {
   const count = page.blocks.length.toLocaleString("en");
   $("intro").textContent = page.sample
     ? `Preview from a plain Linux process, not virtax. ${count} runs of one game, each with ${page.damage} bytes of its memory wrecked.`
-    : `${count} copies of one running computer, taken at the same instant. In each, ${page.damage.toLocaleString("en")} bytes of a different memory page are wrecked.`;
+    : `${count} copies of one running computer, taken at the same instant. In each, a different 4 KiB page of its memory is wrecked.`;
   legend();
   Object.assign(view, whole());
   listen();

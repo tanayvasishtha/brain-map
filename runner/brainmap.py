@@ -26,7 +26,7 @@ import cluster
 ROOT = pathlib.Path("/run/brainmap")
 MEMORY = 128 << 20
 PAGE = 4096
-DAMAGE = 1024  # bytes wrecked in each page
+DAMAGE = 4096  # bytes wrecked in each page: all of it
 RUN_MS = 2000
 WARM_UP_S = 14  # well past the screen wipe, with monsters on screen
 AT_ONCE = 6
@@ -196,6 +196,18 @@ def gate(state: dict, touched: list[int]) -> dict:
     return found | {"unused, 4096": summary(every(state | {"damage": 4096}, unused))}
 
 
+def repeated(state: dict, results: list[dict], count: int) -> dict:
+    """Some pages again. How many end the same way, and how many draw the same frames throughout?"""
+    first = {one["block"]: one for one in random.Random(2).sample(results, min(count, len(results)))}
+    second = every(state, list(first))
+    pairs = [(first[one["block"]], one) for one in second]
+    return {
+        "pages": len(pairs),
+        "same_outcome": sum(one["outcome"] == other["outcome"] for one, other in pairs),
+        "same_frames": sum(one["report"].frames == other["report"].frames for one, other in pairs),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", choices=["start", "gate", "map", "again"])
@@ -225,6 +237,8 @@ def main() -> None:
         "total_seconds": round(time.monotonic() - began),
     }, indent=2), flush=True)
     save(state, results, frames, touched, given.out)
+    if given.what == "map":
+        print(json.dumps({"repeated": repeated(state, results, 100)}, indent=2))
 
 
 if __name__ == "__main__":

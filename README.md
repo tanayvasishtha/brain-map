@@ -72,12 +72,27 @@ python3 -m http.server -d web 8391
 
 `tests/preview.py` makes data for the page without virtax, by damaging the game as a plain Linux process. The page labels that data as a preview.
 
+## Put your own program through it
+
+The change to virtax knows nothing of Doom or SQLite. It looks for one page in the machine with a screen, a counter and a heartbeat in it. `guest/stage.h` gives a C program those:
+
+```c
+int main(void) {
+    stage_open("mine");
+    stage_run(play, NULL, tell);   /* play draws with stage_show(pixels, palette), once a tic */
+}
+```
+
+A program fits if undamaged copies of it draw the same thing on the same tic, so it must not read the clock or real randomness. `gate` checks that first. `guest/bank.c` is a whole example in about 170 lines.
+
+`--damage BYTES` wrecks less than a page. `--places N` wrecks each page in N places, with a copy for each.
+
 ## Where things are
 
 | Path | What it is |
 |---|---|
 | `patch/` | The change to `virtax-vmm`: one module and one hook |
-| `guest/` | The game's screen, clock and watcher inside the machine |
+| `guest/` | `stage.c`: a screen, a clock and a watcher for any program. `doom.c` and `bank.c`: the two programs |
 | `runner/` | Starts copies, decides outcomes, packs recordings |
 | `web/` | The wall |
 | `infra/` | Builds everything and installs a one-server cluster |
@@ -88,4 +103,4 @@ Game corruptors have scrambled console memory for fun for years, and fault injec
 
 ## Licences
 
-`guest/` links [doomgeneric](https://github.com/ozkl/doomgeneric) and is GPL-2.0. `patch/` changes virtax and falls under virtax's own licence. The rest is MIT. Freedoom and Familjen Grotesk (OFL) keep their own licences.
+`guest/doom.c` links [doomgeneric](https://github.com/ozkl/doomgeneric) and is GPL-2.0. `guest/bank.c` links SQLite and uses the font8x8 font, both in the public domain. `patch/` changes virtax and falls under virtax's own licence. The rest is MIT. Freedoom and Familjen Grotesk (OFL) keep their own licences.

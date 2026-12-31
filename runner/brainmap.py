@@ -200,7 +200,7 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             last.append(clips.last(one["clip"], frames))
         signal, said = classify.cause(report)
         owner, what = state["held"].get(str(one["block"] // state["places"]), ["", ""])
-        rows.append({
+        row = {
             "block": one["block"],
             "at": spot(one["block"], state["damage"], state["places"]),
             "owner": owner,
@@ -213,7 +213,13 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             "frame": report.last_frame_ms,
             "signal": signal,
             "said": said,
-        })
+        }
+        if one["wrong"] is not None:  # what it said last, and what was right
+            given = classify.answers(one["clip"])
+            last_tic = max(tic for tic in given if tic in state["right"])
+            row["sums"] = [given[last_tic][0], state["right"][last_tic][0]]
+            row["off"] = [name for name, one, other in zip(("money", "accounts", "names"), given[last_tic], state["right"][last_tic]) if one != other]
+        rows.append(row)
     (out / "clips" / "wall.gz").write_bytes(clips.wall(last))
     page = {
         "sample": False, "program": state["program"], "places": state["places"], "memory": MEMORY, "used": len(touched), "damage": state["damage"], "run_ms": RUN_MS, "blocks": rows,

@@ -87,11 +87,17 @@ static void draw(int64_t transfers, int64_t total) {
 
 /* The numbers themselves go to the host next to the colours, three times over: a
  * damaged screen can then be told from a wrong sum. */
-static void answer(int64_t total, int64_t book) {
-    for (int copy = 0; copy < 3; copy++) {
-        memcpy(palette + 384 + copy * 16, &total, 8);
-        memcpy(palette + 392 + copy * 16, &book, 8);
-    }
+static void answer(const int64_t sums[3]) {
+    for (int copy = 0; copy < 3; copy++) memcpy(palette + 384 + copy * 24, sums, 24);
+}
+
+/* fingerprint(id, owner): FNV-1a, so that a changed name changes the sum of them all. */
+static void fingerprint(sqlite3_context *context, int count, sqlite3_value **values) {
+    (void)count;
+    uint32_t sum = 2166136261u ^ (uint32_t)sqlite3_value_int(values[0]);
+    const uint8_t *text = sqlite3_value_text(values[1]);
+    for (int i = 0, length = sqlite3_value_bytes(values[1]); text && i < length; i++) sum = (sum ^ text[i]) * 16777619u;
+    sqlite3_result_int64(context, sum);
 }
 
 static void tell_file(FILE *out, const char *path, const char *kind) {
@@ -133,8 +139,9 @@ static void play(void *unused) {
     sqlite3_stmt *begin = prepare("BEGIN IMMEDIATE"), *commit = prepare("COMMIT");
     sqlite3_stmt *move = prepare("UPDATE accounts SET balance = balance + ?2 WHERE id = ?1");
     sqlite3_stmt *note = prepare("INSERT INTO transfers VALUES (?1, ?2, ?3, ?4)");
-    /* The second sum tells which account the money is in. */
-    sqlite3_stmt *sum = prepare("SELECT sum(balance), sum(id * balance) FROM accounts");
+    /* All the money, which accounts it is in, and whose they are. */
+    must(sqlite3_create_function(bank, "fingerprint", 2, SQLITE_UTF8 | SQLITE_DETERMINISTIC, NULL, fingerprint, NULL, NULL));
+    sqlite3_stmt *sum = prepare("SELECT sum(balance), sum(id * balance), sum(fingerprint(id, owner)) FROM accounts");
     sqlite3_stmt *check = prepare("PRAGMA integrity_check(1)");
     uint32_t state = 2463534242u;
     for (int64_t transfers = 1;; transfers++) {
@@ -154,10 +161,11 @@ static void play(void *unused) {
         if (!found || strcmp(found, "ok") != 0) stop(found ? found : "no answer from the check");
         must(sqlite3_reset(check));
         if (sqlite3_step(sum) != SQLITE_ROW) stop(sqlite3_errmsg(bank));
-        int64_t total = sqlite3_column_int64(sum, 0), book = sqlite3_column_int64(sum, 1);
+        int64_t sums[3];
+        for (int i = 0; i < 3; i++) sums[i] = sqlite3_column_int64(sum, i);
         must(sqlite3_reset(sum));
-        answer(total, book);
-        draw(transfers, total);
+        answer(sums);
+        draw(transfers, sums[0]);
         stage_show(pixels, palette);
     }
 }

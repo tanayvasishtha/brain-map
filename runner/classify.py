@@ -78,19 +78,20 @@ def first_difference(report: Report, control: dict[int, str]) -> int | None:
     return next((tic for tic in sorted(report.frames) if control.get(tic, report.frames[tic]) != report.frames[tic]), None)
 
 
-def answers(clip: dict[int, bytes]) -> dict[int, tuple[int, int]]:
-    """The numbers the bank wrote next to its colours, three times over. A frame on which
+def answers(clip: dict[int, bytes]) -> dict[int, tuple[int, ...]]:
+    """The numbers the bank wrote next to its colours, three times over: all the money,
+    which accounts it is in, and whose they are. A frame on which
     no two copies agree has a damaged screen, and says nothing of the bank."""
     found = {}
     for tic, frame in clip.items():
-        copies = [struct.unpack_from("<qq", frame, 384 + at * 16) for at in range(3)]
+        copies = [struct.unpack_from("<qqq", frame, 384 + at * 24) for at in range(3)]
         best = max(copies, key=copies.count)
         if copies.count(best) > 1:
             found[tic] = best
     return found
 
 
-def money(kind: str, report: Report, given: dict[int, tuple[int, int]], right: dict[int, tuple[int, int]]) -> tuple[str, int | None]:
+def money(kind: str, report: Report, given: dict[int, tuple[int, ...]], right: dict[int, tuple[int, ...]]) -> tuple[str, int | None]:
     """The outcome for a bank, and the first tic with a wrong answer. An answer is wrong
     when the undamaged banks gave another one on the same tic."""
     first = next((tic for tic in sorted(given) if tic in right and given[tic] != right[tic]), None)

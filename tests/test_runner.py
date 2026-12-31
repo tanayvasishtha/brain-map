@@ -59,11 +59,11 @@ class Outcomes(unittest.TestCase):
 
 class Bank(unittest.TestCase):
     def frame(self, *copies):
-        return bytes(384) + b"".join(struct.pack("<qq", *copy) for copy in copies) + bytes(400)
+        return bytes(384) + b"".join(struct.pack("<qqq", *copy, 5) for copy in copies) + bytes(400)
 
     def test_two_copies_of_an_answer_outvote_a_damaged_one(self):
         clip = {1: self.frame((9, 8), (9, 8), (0, 1)), 2: self.frame((1, 1), (2, 2), (3, 3))}
-        self.assertEqual(classify.answers(clip), {1: (9, 8)})
+        self.assertEqual(classify.answers(clip), {1: (9, 8, 5)})
 
     def test_wrong_money_is_told_from_a_damaged_screen_and_from_a_reported_error(self):
         right = {1: (9, 8), 2: (9, 8)}

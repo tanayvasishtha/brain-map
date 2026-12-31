@@ -1,6 +1,7 @@
 import pathlib
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "runner"))
 import classify  # noqa: E402
@@ -52,6 +53,15 @@ class Clips(unittest.TestCase):
         self.assertEqual(list(clips.frames(raw)), [4])
         with self.assertRaises(ValueError):
             clips.frames(raw[:-1])
+
+
+class Cluster(unittest.TestCase):
+    def test_json_is_asked_of_vx_and_not_of_the_machines_command(self):
+        with unittest.mock.patch.object(cluster, "vx", return_value="{}") as vx:
+            cluster.vx_json("machine", "create", "d", "--", "sleep", "9")
+            cluster.vx_json("machine", "get", "m")
+        self.assertEqual([call.args for call in vx.call_args_list],
+                         [("machine", "create", "d", "--json", "--", "sleep", "9"), ("machine", "get", "m", "--json")])
 
 
 if __name__ == "__main__":

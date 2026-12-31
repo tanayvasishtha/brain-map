@@ -19,7 +19,9 @@ def vx(*words: str, stdin: bytes | None = None, timeout: float = 120) -> str:
 
 
 def vx_json(*words: str) -> dict:
-    return json.loads(vx(*words, "--json"))
+    # Before any "--": what follows it is the machine's own command.
+    end = words.index("--") if "--" in words else len(words)
+    return json.loads(vx(*words[:end], "--json", *words[end:]))
 
 
 def boot(memory: str) -> str:

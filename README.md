@@ -2,7 +2,7 @@
 
 Brain Map copies one running computer thousands of times, wrecks a different page of memory in each copy before its next instruction, and records what happens. The result is a wall of screens: some copies never notice, some glitch, some lose the game, some lose Linux.
 
-It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon.
+It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
 
 **Status, 31 December 2026:** the guest, the patch, the runner and the page are written and pass their tests. The first run on a real virtax cluster is under way. Results go here once they are measured.
 
@@ -14,6 +14,7 @@ It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virt
 4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites that page with noise while every processor is still held.
 5. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
 6. Each copy is compared with undamaged copies, frame by frame.
+7. Just before the capture, the game lists which page holds which part of it: a sprite, a wall, a piece of its code. Linux's own tables name the rest. The page shows that name next to the damage.
 
 | Outcome | How it is decided |
 |---|---|

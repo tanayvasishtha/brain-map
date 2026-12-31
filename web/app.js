@@ -8,13 +8,28 @@ const MOST_LIVE = 32; // each recording takes 4.5 MB once unpacked
 const NIGHT = "#0d0f22";
 const DIM = 0.16; // the screens a filter leaves out
 
-const OUTCOMES = {
+const DOOM = {
   same: { label: "No change", mark: "#6d74a3", verdict: () => "Nothing changed. The game never noticed." },
   picture: { label: "Glitched", mark: "#ff7a1a", tint: ramp([[122, 46, 0], [255, 190, 110]]), verdict: (row) => `The game glitched ${after(row)} and kept playing.` },
   game: { label: "Game died", mark: "#ee2f78", tint: ramp([[112, 6, 52], [255, 140, 184]]), verdict: (row) => `The game died ${lived(row.frame)}. Linux kept running.` },
   linux: { label: "Linux died", mark: "#59c9ff", tint: ramp([[10, 78, 128], [206, 243, 255]]), verdict: (row) => `Linux died ${lived(row.heart)}.` },
   machine: { label: "Machine stopped", mark: "#ffc83d", tint: ramp([[118, 78, 0], [255, 224, 120]]), verdict: (row) => `The whole machine stopped ${lived(row.heart)}.` },
 };
+const dollars = (value) => `${value < 0 ? "-" : ""}$${Math.abs(value).toLocaleString("en")}`;
+const BANK = {
+  same: { label: "No change", mark: "#6d74a3", verdict: () => "Nothing changed. The sum stayed right." },
+  wrong: { label: "Wrong, no error", mark: "#ff7a1a", tint: ramp([[122, 46, 0], [255, 190, 110]]), verdict: (row) => (row.off.includes("money") ? `It says ${dollars(row.sums[0])}.` : row.off.includes("accounts") ? "The money is in the wrong accounts." : "A customer's name is wrong.") + " SQLite says ok." },
+  noticed: { label: "SQLite reported it", mark: "#43c59e", tint: ramp([[6, 84, 66], [176, 245, 220]]), verdict: (row) => `SQLite reported an error ${lived(row.frame)}.` },
+  picture: { label: "Screen damaged", mark: "#b893ff", tint: ramp([[62, 34, 128], [222, 204, 255]]), verdict: () => "The screen is damaged. The sum is right." },
+  game: { label: "Bank crashed", mark: "#ee2f78", tint: ramp([[112, 6, 52], [255, 140, 184]]), verdict: (row) => `The bank crashed ${lived(row.frame)}. Linux kept running.` },
+  linux: DOOM.linux,
+  machine: DOOM.machine,
+};
+// Two programs have been through this. The page shows one, and the address says which.
+const bank = new URLSearchParams(location.search).has("bank");
+const OUTCOMES = bank ? BANK : DOOM;
+// These show in their own colours when close: what they drew is the point.
+const LOOKED_AT = ["picture", "wrong"];
 const QUIET = ramp([[13, 15, 34], [138, 147, 205]]);
 const SIGNALS = { 4: "Illegal instruction", 6: "Aborted", 7: "Bus error", 8: "Division by zero", 11: "Segmentation fault" };
 
@@ -112,7 +127,8 @@ function keepInSight() {
 function momentOf(row) {
   if (row.outcome === "same") return Infinity;
   if (row.outcome === "picture") return row.differs - tics[0];
-  return ((row.outcome === "game" ? row.frame : row.heart) * TICS_PER_SECOND) / 1000;
+  if (row.outcome === "wrong") return row.wrong - tics[0];
+  return ((["game", "noticed"].includes(row.outcome) ? row.frame : row.heart) * TICS_PER_SECOND) / 1000;
 }
 const broken = (row, step) => step >= row.moment;
 
@@ -260,8 +276,8 @@ function paint(step) {
       const entry = live.get(index);
       const frame = !unbroken && entry?.clip ? frameAt(entry, tic) : whole;
       // A frozen picture says little: at its death the screen takes its outcome's colour.
-      const dead = !unbroken && row.outcome !== "picture" && broken(row, step);
-      draw(trueScreen, frame, dead ? OUTCOMES[row.outcome].tint : null, difference && !unbroken && row.outcome === "picture" ? whole : null);
+      const dead = !unbroken && !LOOKED_AT.includes(row.outcome) && broken(row, step);
+      draw(trueScreen, frame, dead ? OUTCOMES[row.outcome].tint : null, difference && !unbroken && LOOKED_AT.includes(row.outcome) ? whole : null);
       pen.drawImage(trueScreen.canvas, x, y, w, h);
     } else if (calmNow) {
       pen.drawImage(calmScreen.canvas, x, y, w, h);
@@ -269,7 +285,7 @@ function paint(step) {
       const entry = near ? live.get(index) : null;
       const frame = entry?.clip && frameAt(entry, tic);
       if (frame) {
-        draw(entry.screen, frame, row.outcome === "picture" ? null : OUTCOMES[row.outcome].tint); // a glitch is worth its true colours
+        draw(entry.screen, frame, LOOKED_AT.includes(row.outcome) ? null : OUTCOMES[row.outcome].tint); // a glitch is worth its true colours
         pen.drawImage(entry.screen.canvas, x, y, w, h);
       } else {
         pen.drawImage(sheet.sheet, ...row.place, x, y, w, h);
@@ -317,10 +333,12 @@ function show(index) {
   $("overview").hidden = true;
   $("closeup").hidden = false;
   $("verdict").textContent = OUTCOMES[row.outcome].verdict(row);
-  const facts = [[`${page.damage.toLocaleString("en")} bytes wrecked at`, `0x${row.at.toString(16).padStart(7, "0")}`]];
+  const facts = [[`${page.damage.toLocaleString("en")} ${page.damage === 1 ? "byte" : "bytes"} wrecked at`, `0x${row.at.toString(16).padStart(7, "0")}`]];
+  if (row.outcome === "wrong" && row.off.includes("money")) facts.unshift(["The right sum", dollars(row.sums[1])]);
+  if (row.outcome === "wrong" && row.who) facts.unshift([`Customer ${row.who[0]} is now`, row.who[1]]);
   if (row.held) facts.push(["Biggest thing in it", row.held]);
   if (row.signal) facts.push(["Killed by", SIGNALS[row.signal] ?? `Signal ${row.signal}`]);
-  if (row.said && row.outcome === "game") facts.push(["Its last words", row.said]);
+  if (row.said && ["game", "noticed"].includes(row.outcome)) facts.push(["Its last words", row.said]);
   $("facts").replaceChildren(...facts.flatMap((pair) => pair.map((text, part) => {
     const line = document.createElement(part ? "dd" : "dt");
     line.textContent = line.title = text;
@@ -328,7 +346,7 @@ function show(index) {
   })));
   const same = row.outcome === "same";
   $("unbroken").hidden = same;
-  $("difference").hidden = row.outcome !== "picture";
+  $("difference").hidden = !LOOKED_AT.includes(row.outcome) || (row.outcome === "wrong" && !row.off.includes("money"));
   history.replaceState(null, "", `#${row.block}`);
 }
 
@@ -356,7 +374,7 @@ function hold(held) {
 
 function breakOne() {
   const among = page.blocks.filter((row) => row.index !== open && lit(row));
-  const kinds = ["picture", "picture", "picture", "game", "linux"].filter((kind) => among.some((row) => row.outcome === kind));
+  const kinds = (bank ? ["wrong", "wrong", "wrong", "noticed", "game"] : ["picture", "picture", "picture", "game", "linux"]).filter((kind) => among.some((row) => row.outcome === kind));
   const kind = kinds[Math.floor(Math.random() * kinds.length)];
   const some = among.filter((row) => !kind || row.outcome === kind).map((row) => row.index);
   if (some.length) show(some[Math.floor(Math.random() * some.length)]);
@@ -467,7 +485,19 @@ function replay() {
 
 // ---- which parts of the machine matter
 
-const PARTS = [
+const PARTS = bank ? [
+  ["The database file", /^The database file/],
+  ["The database's log", /^The database's log/],
+  ["SQLite's cache", /^SQLite's own page cache/],
+  ["The bank's code", /^The bank's code/],
+  ["The bank's other data", /^The bank/],
+  ["Linux's code", /^Linux's code/],
+  ["Page tables", /^A page table/],
+  ["Linux's data", /^Linux/],
+  ["Other programs", /^(Another program|The process)/],
+  ["Other files", /^A piece of a file/],
+  ["Free memory", /^Free memory/],
+] : [
   ["Doom's code", /^Doom's code/],
   ["Doom's pictures", /^(Picture of|Sprite|Floor picture|Wall picture)/],
   ["The level", /^The level/],
@@ -481,20 +511,22 @@ const PARTS = [
 ];
 const partOf = (row) => PARTS.find(([, form]) => form.test(row.held ?? ""))?.[0] ?? null;
 const FATAL = ["machine", "linux", "game"];
+// What the ranking counts: for the bank, the errors that nobody was told of.
+const COUNTED = bank ? ["wrong"] : FATAL;
 
 function parts() {
   const found = PARTS.map(([name]) => ({ name, rows: page.blocks.filter((row) => row.part === name) })).filter(({ rows }) => rows.length);
   if (!found.length) return; // a map from before the pages had names
-  for (const part of found) part.fatal = part.rows.filter((row) => FATAL.includes(row.outcome)).length / part.rows.length;
+  for (const part of found) part.fatal = part.rows.filter((row) => COUNTED.includes(row.outcome)).length / part.rows.length;
   found.sort((one, other) => other.fatal - one.fatal);
   const buttons = found.map(({ name, rows, fatal }) => {
     const button = document.createElement("button");
     button.setAttribute("aria-pressed", "false");
     const [title, share, bar, size] = ["b", "strong", "i", "span"].map((tag) => document.createElement(tag));
     title.textContent = name;
-    share.textContent = `${Math.round(fatal * 100)}%`;
-    size.textContent = `${rows.length.toLocaleString("en")} ${rows.length === 1 ? "page" : "pages"}`;
-    for (const kind of [...FATAL, "picture", "same"]) {
+    share.textContent = `${(fatal * 100).toFixed(bank ? 1 : 0)}%`;
+    size.textContent = `${rows.length.toLocaleString("en")} ${page.places > 1 ? "place" : "page"}${rows.length === 1 ? "" : "s"}`;
+    for (const kind of bank ? ["wrong", "noticed", ...FATAL, "picture", "same"] : [...FATAL, "picture", "same"]) {
       const piece = document.createElement("u");
       piece.style.cssText = `flex-grow: ${rows.filter((row) => row.outcome === kind).length}; background: ${OUTCOMES[kind].mark}`;
       bar.append(piece);
@@ -508,6 +540,11 @@ function parts() {
     return button;
   });
   $("ranks").replaceChildren(...buttons);
+  if (bank) {
+    $("asks").textContent = "Where do silent errors come from?";
+    $("counts").textContent = "How often damage there made the bank's data wrong while SQLite said ok.";
+    $("matters").textContent = "Where it hides";
+  }
   $("matters").hidden = false;
   $("matters").onclick = () => {
     const shut = ($("parts").hidden = !$("parts").hidden);
@@ -550,7 +587,9 @@ function shown(map, frames) {
   const count = page.blocks.length.toLocaleString("en");
   $("intro").textContent = page.sample
     ? `Preview from a plain Linux process, not virtax. ${count} runs of one game, each with ${page.damage} bytes of its memory wrecked.`
-    : `${count} copies of one running computer, taken at the same instant. In each, a different 4 KiB page of its memory is wrecked.`;
+    : bank
+      ? `${count} copies of one computer running a bank on SQLite. In each, ${page.damage === 1 ? "one byte" : `${page.damage.toLocaleString("en")} bytes`} of memory ${page.damage === 1 ? "is" : "are"} wrecked, each time in a different place.`
+      : `${count} copies of one running computer, taken at the same instant. In each, a different 4 KiB page of its memory is wrecked.`;
   legend();
   Object.assign(view, whole());
   paint(-1);
@@ -578,7 +617,8 @@ async function load(from) {
 
 async function start() {
   // The real map if there is one, and the preview if not.
-  if (!(await load("data")) && !(await load("preview")))
+  document.querySelector(bank ? "#which a:last-child" : "#which a").setAttribute("aria-current", "page");
+  if (!(await load(bank ? "bank" : "data")) && (bank || !(await load("preview"))))
     return void ($("intro").textContent = "There is no map here yet. Run runner/brainmap.py map to make one.");
   parts();
   $("break").disabled = false;

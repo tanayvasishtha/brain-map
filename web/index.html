@@ -8,16 +8,18 @@
 <meta name="twitter:creator" content="@TanayVasishtha">
 <link rel="modulepreload" href="clips.js">
 <link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="data/map.json" as="fetch" crossorigin>
-<link rel="preload" href="data/clips/control.gz" as="fetch" crossorigin>
-<link rel="preload" href="data/clips/wall.gz" as="fetch" crossorigin>
+<script>
+  // Asked for before the page's code has arrived.
+  for (const file of ["map.json", "clips/control.gz", "clips/wall.gz"])
+    document.head.append(Object.assign(document.createElement("link"), { rel: "preload", as: "fetch", crossOrigin: "anonymous", href: (new URLSearchParams(location.search).has("bank") ? "bank/" : "data/") + file }));
+</script>
 <link rel="stylesheet" href="style.css">
 
 <canvas id="wall" tabindex="0" role="application" aria-label="Wall of screens. Arrow keys move between them, Enter opens one, Escape goes back."></canvas>
 
 <aside id="parts" aria-label="What matters most" hidden>
-  <h2>What can it lose?</h2>
-  <p>How often wrecking one page killed the game, Linux or the machine.</p>
+  <h2 id="asks">What can it lose?</h2>
+  <p id="counts">How often wrecking one page killed the game, Linux or the machine.</p>
   <div id="ranks"></div>
 </aside>
 
@@ -27,6 +29,10 @@
       <h1>Brain Map</h1>
       <a href="https://x.com/TanayVasishtha" target="_blank" rel="noopener">@TanayVasishtha</a>
     </div>
+    <nav id="which" aria-label="What the computer runs">
+      <a href="./">Doom</a>
+      <a href="?bank">A bank</a>
+    </nav>
     <p id="intro">Loading the wall</p>
     <div id="legend" role="group" aria-label="Light up one outcome"></div>
     <button id="matters" aria-expanded="false" aria-controls="parts" hidden>What matters most</button>

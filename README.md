@@ -2,9 +2,11 @@
 
 Brain Map copies one running computer thousands of times, wrecks a different page of memory in each copy before its next instruction, and records what happens. The result is a wall of screens: some copies never notice, some glitch, some lose the game, some lose Linux.
 
+The computer plays Doom. Then the same thing is done to a bank running on SQLite, one byte at a time. In 191 of 9,332 copies the bank's data went wrong while SQLite's own check said "ok".
+
 It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
 
-## What it found
+## What it found in Doom
 
 The machine has 32,768 pages of memory. In two seconds of play it used 2,376 of them, so the map took 2,376 copies: 15 minutes on one free GitHub runner with 4 processors.
 
@@ -36,6 +38,31 @@ Wrecked one at a time, 6 in 10 of the pages of Linux's code in use changed nothi
 
 **Limits.** Two seconds is short: a copy that shows no change may still fail later. A page counts as in use if one of the undamaged copies touched it.
 
+## What it found in a bank
+
+The second program keeps 12,000 accounts in SQLite, $12,000,000 in all. About 35 times a second it moves some money, runs `PRAGMA integrity_check`, and adds everything up. It stops at the first error SQLite reports. Here the damage is one byte, in four places in every page used, with a copy for each place.
+
+| Outcome | Map on the wall | Second map |
+|---|---|---|
+| No change | 8,805 | 8,876 |
+| **Wrong, and SQLite said ok** | **191** | **189** |
+| Bank crashed | 144 | 140 |
+| Linux died | 82 | 76 |
+| SQLite reported an error | 79 | 75 |
+| Machine stopped | 30 | 21 |
+| Screen damaged, data right | 1 | 3 |
+| Copies | 9,332 | 9,380 |
+
+Of the 191, 168 had a changed name in them, such as `customer 117X1`. In 22 the total was wrong: one byte created $25,344, and another lost $27,648. In one, the total was right and the money was in the wrong accounts.
+
+**Where it happens.** 187 of the 191 were hit in the database's write-ahead log. One byte there made the data silently wrong in 14% of 1,360 places in both maps. SQLite reported it in 5% of them on the wall, and in 5% in the second map.
+
+**Why nobody is told.** SQLite stores a checksum with every page in that log. It checks them when it recovers a log after a crash. An ordinary read, `sqlite3WalReadFrame` in 3.50.4, takes the page from the log and does not look at the checksum. `integrity_check` looks for a broken structure and broken rules, and a different name or balance breaks neither.
+
+**Does it repeat?** In each map, 100 places were hit a second time. The outcome was the same all 200 times, and the frames 199 times.
+
+**Limits.** Almost all of the bank's data was in the log, because it had just been written. Only two pages of the main file were in use, so these maps say nothing about how safe that file is. The damage here is deliberate. How often memory goes wrong by itself was not measured, and memory with error correction repairs many such faults. SQLite's documentation offers a [checksum extension](https://sqlite.org/cksumvfs.html), which was not tested.
+
 ## How it works
 
 1. One virtax machine boots with 128 MiB of memory and plays Freedoom's built-in demo. The game's clock is its frame counter, so every copy draws the same frame at the same tic.
@@ -53,6 +80,8 @@ Wrecked one at a time, 6 in 10 of the pages of Linux's code in use changed nothi
 | Game died | The game ended or stopped drawing, and a second process in the guest still counts |
 | Linux died | That process stopped counting too |
 | Machine stopped | virtax says the machine no longer runs |
+| Wrong, no error (bank) | The bank runs on, but its totals or names differ from the undamaged copies on the same tic |
+| SQLite reported it (bank) | The bank stopped with an error from SQLite |
 
 ## Run it
 
@@ -67,6 +96,8 @@ python3 runner/brainmap.py gate
 python3 runner/brainmap.py map
 python3 -m http.server -d web 8391
 ```
+
+Then open `http://localhost:8391`. Both maps from this page are in the repository, so the last line works on any computer. For the bank, start with `build/guest-bank` and no second file, and add `--damage 1 --places 4 --out web/bank` to `map`.
 
 `gate` runs 20 undamaged copies, tries four sizes of damage on a sample of pages, and checks 100 unused pages. `map` runs every page in use. The same steps run on a GitHub-hosted runner in [`.github/workflows/map.yml`](.github/workflows/map.yml).
 

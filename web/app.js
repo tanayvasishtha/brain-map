@@ -131,7 +131,9 @@ function want(index) {
   if (row.outcome === "same" || live.has(index)) return;
   const entry = { clip: null, last: [], screen: screen(), used: performance.now(), failed: false };
   live.set(index, entry);
-  loadClip(`${folder}/clips/${row.block}.gz`, control).then((clip) => {
+  const load = () => loadClip(`${folder}/clips/${row.block}.gz`, control);
+  const again = () => new Promise((done) => setTimeout(done, 600)).then(load); // a dropped connection gets one more try
+  load().catch(again).then((clip) => {
     entry.clip = clip;
     entry.last = [...clip.keys()].sort((one, other) => one - other);
     if (index === open) began = performance.now(); // it plays from its start, however slow the network was

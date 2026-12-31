@@ -1,9 +1,11 @@
 import pathlib
+import struct
 import sys
 import unittest
 import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / "runner"))
+import brainmap  # noqa: E402
 import classify  # noqa: E402
 import clips  # noqa: E402
 import cluster  # noqa: E402
@@ -53,6 +55,31 @@ class Outcomes(unittest.TestCase):
     def test_parse(self):
         report = self.report()
         self.assertEqual((report.job, report.message, report.touched, report.first), ("b3-1", "bad", [1, 5], 7))
+
+
+class Bank(unittest.TestCase):
+    def frame(self, *copies):
+        return bytes(384) + b"".join(struct.pack("<qq", *copy) for copy in copies) + bytes(400)
+
+    def test_two_copies_of_an_answer_outvote_a_damaged_one(self):
+        clip = {1: self.frame((9, 8), (9, 8), (0, 1)), 2: self.frame((1, 1), (2, 2), (3, 3))}
+        self.assertEqual(classify.answers(clip), {1: (9, 8)})
+
+    def test_wrong_money_is_told_from_a_damaged_screen_and_from_a_reported_error(self):
+        right = {1: (9, 8), 2: (9, 8)}
+        quiet = classify.Report()
+        said = classify.Report(game_over=1, code=1, message="SQLite: database disk image is malformed")
+        crashed = classify.Report(game_over=1, signal=11)
+        self.assertEqual(classify.money("picture", quiet, {1: (9, 8), 2: (7, 8)}, right), ("wrong", 2))
+        self.assertEqual(classify.money("picture", quiet, {1: (9, 8)}, right), ("picture", None))
+        self.assertEqual(classify.money("game", said, {1: (7, 8)}, right), ("noticed", 1))
+        self.assertEqual(classify.money("game", crashed, {}, right), ("game", None))
+
+    def test_places_in_a_page_do_not_overlap(self):
+        for place in range(8):
+            at = brainmap.spot(5 * 8 + place, 16, 8) - 5 * 4096
+            self.assertTrue(place * 512 <= at <= place * 512 + 496)
+        self.assertEqual(brainmap.spot(5, 4096), 5 * 4096)
 
 
 class Steady(unittest.TestCase):

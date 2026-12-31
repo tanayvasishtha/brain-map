@@ -62,7 +62,7 @@ You need x86-64 Linux with KVM, kernel 6.17 or later, sudo without a password, c
 infra/build.sh
 infra/up.sh build/virtax-vmm
 source .virtax/env
-python3 runner/brainmap.py start build/guest build/freedoom1.wad
+python3 runner/brainmap.py start build/guest-doom build/freedoom1.wad
 python3 runner/brainmap.py gate
 python3 runner/brainmap.py map
 python3 -m http.server -d web 8391

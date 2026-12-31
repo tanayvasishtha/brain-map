@@ -5,8 +5,18 @@ on:
       what:
         description: gate runs samples, map runs every page in use
         type: choice
-        options: [gate, map, map 60]
+        options: [gate, map, map 60, map 600]
         default: gate
+      program:
+        type: choice
+        options: [doom, bank]
+        default: doom
+      damage:
+        description: bytes to wreck in each place
+        default: "4096"
+      places:
+        description: places to wreck in each page, one copy for each
+        default: "1"
 permissions:
   contents: read
 defaults:
@@ -24,7 +34,8 @@ jobs:
         with:
           path: |
             build/virtax-vmm
-            build/guest
+            build/guest-doom
+            build/guest-bank
             build/freedoom1.wad
           key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
       - name: Build
@@ -36,7 +47,8 @@ jobs:
         with:
           path: |
             build/virtax-vmm
-            build/guest
+            build/guest-doom
+            build/guest-bank
             build/freedoom1.wad
           key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
       - name: What this server is
@@ -44,9 +56,9 @@ jobs:
       - name: Install virtax
         run: infra/up.sh build/virtax-vmm
       - name: Capture the source machine
-        run: source .virtax/env && python3 runner/brainmap.py start build/guest build/freedoom1.wad
+        run: source .virtax/env && python3 runner/brainmap.py start build/guest-${{ inputs.program }} ${{ inputs.program == 'doom' && 'build/freedoom1.wad' || '' }}
       - name: Damage the copies
-        run: source .virtax/env && python3 runner/brainmap.py ${{ inputs.what }} | tee result.json
+        run: source .virtax/env && python3 runner/brainmap.py ${{ inputs.what }} --damage ${{ inputs.damage }} --places ${{ inputs.places }} | tee result.json
       - name: What the worker said
         if: failure()
         run: |
@@ -55,7 +67,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ inputs.what }}
+          name: ${{ inputs.program }} ${{ inputs.what }}
           path: |
             web/data
             result.json

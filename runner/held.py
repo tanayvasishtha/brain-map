@@ -51,6 +51,8 @@ class Names:
 
 
 def thing(kind: str, name: str) -> str:
+    if kind == "cache":
+        return "SQLite's own page cache"
     if kind == "sprite":
         return f"Picture of {SPRITES[name[:4]]}, {name}" if name[:4] in SPRITES else f"Sprite {name}"
     if kind == "level":
@@ -95,12 +97,13 @@ def kernel(kallsyms: str, iomem: str) -> tuple[Names, int, int]:
     return Names([(at, min(end - at, PAGE * 16), name) for (at, name), end in zip(found, ends) if end > at]), low, high
 
 
-def read(told: str, nm: str, kallsyms: str, iomem: str) -> dict[int, list[str]]:
+def read(told: str, nm: str, kallsyms: str, iomem: str, program: str = "Doom") -> dict[int, list[str]]:
     """page number -> [owner, what it held]. Owners: game, linux, files, other, free."""
     code, data = symbols(nm)
     functions, low, high = kernel(kallsyms, iomem)
     mapped: dict[int, tuple[int, str, str]] = {}
     flags: dict[int, int] = {}
+    files: dict[int, str] = {}
     things = []
     for line in told.splitlines():
         word, *rest = line.split()
@@ -108,23 +111,27 @@ def read(told: str, nm: str, kallsyms: str, iomem: str) -> dict[int, list[str]]:
             mapped[int(rest[0])] = (int(rest[1]), rest[2], rest[3])
         elif word == "thing" and len(rest) == 4:
             things.append((int(rest[0]), int(rest[1]), thing(rest[2], rest[3])))
+        elif word == "file" and len(rest) == 3:
+            files[int(rest[0])] = f"The {rest[1]} file, page {rest[2]}"
         elif word == "flags" and len(rest) == 2:
             flags[int(rest[0])] = int(rest[1], 16)
     loaded = Names(things)
 
     def owner(page: int) -> list[str]:
+        if page in files:
+            return ["files", files[page]]
         if page in mapped:
             address, who, name = mapped[page]
             if who == "watcher":
-                return ["other", "The process that watches the game"]
+                return ["other", "The process that watches the program"]
             if loaded.at(address):
                 return ["game", loaded.at(address)]
             if code.at(address):
-                return ["game", f"Doom's code: {code.at(address)}"]
+                return ["game", f"{program}'s code: {code.at(address)}"]
             if data.at(address):
                 variable = data.at(address)
-                return ["game", f"Doom's variable {variable}" + (f", {VARIABLES[variable]}" if variable in VARIABLES else "")]
-            return ["game", "Doom's stack" if name == "[stack]" else "Doom's own memory"]
+                return ["game", f"{program}'s variable {variable}" + (f", {VARIABLES[variable]}" if variable in VARIABLES else "")]
+            return ["game", f"{program}'s stack" if name == "[stack]" else f"{program}'s own memory"]
         at = page * PAGE
         if low <= at <= high:
             name = functions.at(at)

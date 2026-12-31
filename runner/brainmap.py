@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Brain Map's runner.
 
-  brainmap.py start  GUEST WAD         boot the source, let the demo play, capture it
+  brainmap.py start  GUEST [FILE]      boot the source, let the program run, capture it
   brainmap.py gate                     the go or no-go test: 20 controls, then samples of
-                                       pages at three sizes of damage, and unused pages
+                                       pages at four sizes of damage, and unused pages
   brainmap.py map    [COUNT]           damage every page the machine uses, once, or a sample
   brainmap.py again  PAGE              one page again, from the same instant
+
+--damage BYTES wrecks less than a whole page, and --places N wrecks each page in N places,
+one copy for each.
 """
 from __future__ import annotations
 
@@ -28,7 +31,6 @@ import held
 ROOT = pathlib.Path("/run/brainmap")
 MEMORY = 128 << 20
 PAGE = 4096
-DAMAGE = 4096  # bytes wrecked in each page: all of it
 RUN_MS = 2000
 WARM_UP_S = 14  # well past the screen wipe, with monsters on screen
 AT_ONCE = 6
@@ -40,16 +42,19 @@ def block_of(name: str) -> int | None:
     return int(name[1:].split("-")[0]) if name.startswith("b") else None
 
 
-def spot(page: int, damage: int) -> int:
-    """Where in the page the damage goes: always the same place for the same page."""
-    return page * PAGE + random.Random(page).randrange(PAGE - damage + 1)
+def spot(block: int, damage: int, places: int = 1) -> int:
+    """Where a block's damage goes: always the same place for the same block. A page has
+    `places` blocks, each with a stretch of its own."""
+    page, place = divmod(block, places)
+    stretch = PAGE // places
+    return page * PAGE + place * stretch + random.Random(block).randrange(stretch - damage + 1)
 
 
 def ask(state: dict, block: int | None, touched: bool) -> None:
     """Leaves one job for the next copy that starts, whichever it is."""
     number = next(serial)
     name = f"{'control' if block is None else f'b{block}'}-{number}"
-    at, length = (0, 0) if block is None else (spot(block, state["damage"]), state["damage"])
+    at, length = (0, 0) if block is None else (spot(block, state["damage"], state["places"]), state["damage"])
     words = (name, state["header"], at, length, 1 if block is None else block + 1, RUN_MS, 1, int(touched))
     waiting = ROOT / "jobs" / f"{number:020d}"
     hidden = waiting.with_name(f".{waiting.name}")
@@ -74,7 +79,7 @@ def job(state: dict, block: int | None, touched: bool = False) -> dict:
                 if cluster.phase(machine) in ("stopped", "failed") or time.monotonic() - began > 60:
                     # Its vmm is gone, and the watch with it. The claim still says which block did it.
                     name = claimed.read_text().split()[0]
-                    return {"block": block_of(name), "outcome": classify.MACHINE, "report": classify.Report(job=name),
+                    return {"block": block_of(name), "outcome": classify.MACHINE, "wrong": None, "report": classify.Report(job=name),
                             "clip": {}, "seconds": time.monotonic() - began}
         report = classify.parse(report_file.read_text())
         clip = clips.frames(frames_file.read_bytes())
@@ -82,9 +87,13 @@ def job(state: dict, block: int | None, touched: bool = False) -> dict:
         clip = {numbers[tic]: frame for tic, frame in clip.items()}
         report.frames = {numbers[tic]: digest for tic, digest in report.frames.items()}
         alive = cluster.phase(machine) == "running"
+        kind, wrong = classify.outcome(report, state.get("control", {}), RUN_MS, alive), None
+        if state["program"] == "bank":
+            kind, wrong = classify.money(kind, report, classify.answers(clip), state.get("right", {}))
         return {
             "block": block_of(report.job),
-            "outcome": classify.outcome(report, state.get("control", {}), RUN_MS, alive),
+            "outcome": kind,
+            "wrong": wrong,
             "report": report,
             "clip": clip,
             "seconds": time.monotonic() - began,
@@ -109,14 +118,16 @@ def many(state: dict, blocks: list[int | None], **options) -> list[dict]:
     return results
 
 
-def start(guest: str, wad: str) -> dict:
+def start(guest: str, wad: str | None = None) -> dict:
     for part in ("jobs", "claimed", "done"):
         (ROOT / part).mkdir(parents=True, exist_ok=True)
     source = cluster.boot("128M")
     cluster.put(source, "/guest", pathlib.Path(guest).read_bytes())
-    cluster.put(source, "/freedoom1.wad", pathlib.Path(wad).read_bytes())
-    cluster.inside(source, "setsid /guest /freedoom1.wad > /said 2>&1 < /dev/null & sleep 1")
-    header = int(cluster.inside(source, "cat /said").split()[1], 16)
+    if wad:
+        cluster.put(source, "/freedoom1.wad", pathlib.Path(wad).read_bytes())
+    cluster.inside(source, f"setsid /guest {'/freedoom1.wad' if wad else ''} > /said 2>&1 < /dev/null & sleep 1")
+    _, address, program = cluster.inside(source, "cat /said").split()[:3]
+    header = int(address, 16)
     if header == 0:
         sys.exit("the guest may not read physical addresses: it needs CAP_SYS_ADMIN")
     names = [subprocess.run(["nm", "-S", guest], capture_output=True, text=True, check=True).stdout,
@@ -127,7 +138,8 @@ def start(guest: str, wad: str) -> dict:
     told = cluster.inside(source, "kill -USR1 $(pgrep -P $(pgrep -o guest)) && cat /held")
     point, disk = cluster.capture(source)
     cluster.remove(source)
-    return {"point": point, "disk": disk, "header": header, "held": held.read(told, *names)}
+    return {"point": point, "disk": disk, "header": header, "program": program,
+            "held": held.read(told, *names, NAMES[program])}
 
 
 def every(state: dict, blocks: list[int]) -> list[dict]:
@@ -159,6 +171,9 @@ def controls(state: dict, count: int) -> tuple[dict[int, str], dict[int, bytes],
     return agreed, {tic: frames[tic] for tic in agreed}, touched, len(agreed) == len(seen)
 
 
+NAMES = {"doom": "Doom", "bank": "The bank"}
+
+
 def summary(results: list[dict]) -> dict:
     counts: dict[str, int] = {}
     for one in results:
@@ -170,7 +185,7 @@ def by_owner(state: dict, results: list[dict]) -> dict:
     """The outcomes again, for the game's pages, Linux's and the rest."""
     parts: dict[str, list[dict]] = {}
     for one in results:
-        parts.setdefault(state["held"].get(str(one["block"]), ["unknown"])[0], []).append(one)
+        parts.setdefault(state["held"].get(str(one["block"] // state["places"]), ["unknown"])[0], []).append(one)
     return {owner: summary(some) for owner, some in sorted(parts.items())}
 
 
@@ -184,13 +199,14 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             (out / "clips" / f"{one['block']}.gz").write_bytes(clips.pack(one["clip"], frames))
             last.append(clips.last(one["clip"], frames))
         signal, said = classify.cause(report)
-        owner, what = state["held"].get(str(one["block"]), ["", ""])
+        owner, what = state["held"].get(str(one["block"] // state["places"]), ["", ""])
         rows.append({
             "block": one["block"],
-            "at": spot(one["block"], state["damage"]),
+            "at": spot(one["block"], state["damage"], state["places"]),
             "owner": owner,
             "held": what,
             "outcome": one["outcome"],
+            "wrong": one["wrong"],
             "differs": classify.first_difference(report, state["control"]),
             "first": report.first,
             "heart": report.last_heart_ms,
@@ -200,7 +216,7 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
         })
     (out / "clips" / "wall.gz").write_bytes(clips.wall(last))
     page = {
-        "sample": False, "memory": MEMORY, "used": len(touched), "damage": state["damage"], "run_ms": RUN_MS, "blocks": rows,
+        "sample": False, "program": state["program"], "places": state["places"], "memory": MEMORY, "used": len(touched), "damage": state["damage"], "run_ms": RUN_MS, "blocks": rows,
     }
     (out / "map.json").write_text(json.dumps(page, separators=(",", ":")))
 
@@ -210,7 +226,7 @@ def gate(state: dict, touched: list[int]) -> dict:
     chance = random.Random(1)
     some = sorted(chance.sample(touched, 120))
     unused = sorted(chance.sample(sorted(set(range(MEMORY // PAGE)) - set(touched)), 100))
-    found = {str(size): summary(every(state | {"damage": size}, some)) for size in (256, 1024, 4096)}
+    found = {str(size): summary(every(state | {"damage": size}, some)) for size in (1, 16, 256, 4096)}
     return found | {"unused, 4096": summary(every(state | {"damage": 4096}, unused))}
 
 
@@ -237,6 +253,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", choices=["start", "gate", "map", "again"])
     parser.add_argument("rest", nargs="*")
+    parser.add_argument("--damage", type=int, default=PAGE)
+    parser.add_argument("--places", type=int, default=1)
     parser.add_argument("--state", type=pathlib.Path, default=pathlib.Path("state.json"))
     parser.add_argument("--out", type=pathlib.Path, default=pathlib.Path("web/data"))
     given = parser.parse_args()
@@ -244,24 +262,27 @@ def main() -> None:
     if given.what == "start":
         given.state.write_text(json.dumps(start(*given.rest)))
         return
-    state = json.loads(given.state.read_text())
+    if PAGE % given.places or not 0 < given.damage <= PAGE // given.places:
+        parser.error("the places must divide a page evenly, and the damage must fit in one")
+    state = json.loads(given.state.read_text()) | {"damage": given.damage, "places": given.places}
     began = time.monotonic()
     agreed, frames, touched, same = controls(state, 20 if given.what == "gate" else 5)
-    state |= {"control": agreed, "damage": DAMAGE}
+    state |= {"control": agreed, "right": classify.answers(frames)}
     known = {"controls_identical": same, "tics_agreed": len(agreed), "pages_used": len(touched), "pages": MEMORY // PAGE}
     if given.what == "gate":
         print(json.dumps(known | {"outcomes": gate(state, touched)}, indent=2))
         if not same:
             sys.exit("gate: the controls are not identical")
         return
-    chosen = touched
+    chosen = [page * given.places + place for page in touched for place in range(given.places)]
     if given.what == "again":
         chosen = [int(page) for page in given.rest]
     elif given.rest:
-        chosen = sorted(random.Random(3).sample(touched, int(given.rest[0])))
+        chosen = sorted(random.Random(3).sample(chosen, int(given.rest[0])))
     results = every(state, chosen)
     print(json.dumps(known | {
-        "outcomes": summary(results), "by_owner": by_owner(state, results), "ran": len(results), "asked": len(chosen), "damage": state["damage"],
+        "outcomes": summary(results), "by_owner": by_owner(state, results), "ran": len(results), "asked": len(chosen), "damage": given.damage, "places": given.places,
+        "wrong_first": sum(one["wrong"] is not None for one in results),
         "median_seconds_each": round(statistics.median(one["seconds"] for one in results), 2),
         "total_seconds": round(time.monotonic() - began),
     }, indent=2), flush=True)

@@ -1,6 +1,7 @@
 """Decides what one damaged block did, from the host's report of one copy."""
 from __future__ import annotations
 
+import struct
 from dataclasses import dataclass, field
 
 # A live guest's heart beats every 10 ms. This much silence at the end is death.
@@ -9,6 +10,8 @@ SILENT_MS = 500
 MOST_SKIPPED = 70
 
 SAME, PICTURE, GAME, LINUX, MACHINE = "same", "picture", "game", "linux", "machine"
+# For a program that also gives an answer: a wrong one, and an error it reported itself.
+WRONG, NOTICED = "wrong", "noticed"
 
 
 @dataclass
@@ -73,6 +76,29 @@ def same_picture(one: Report, other: Report) -> bool:
 def first_difference(report: Report, control: dict[int, str]) -> int | None:
     """The first tic whose frame is not the control's. Tics the control lacks say nothing."""
     return next((tic for tic in sorted(report.frames) if control.get(tic, report.frames[tic]) != report.frames[tic]), None)
+
+
+def answers(clip: dict[int, bytes]) -> dict[int, tuple[int, int]]:
+    """The numbers the bank wrote next to its colours, three times over. A frame on which
+    no two copies agree has a damaged screen, and says nothing of the bank."""
+    found = {}
+    for tic, frame in clip.items():
+        copies = [struct.unpack_from("<qq", frame, 384 + at * 16) for at in range(3)]
+        best = max(copies, key=copies.count)
+        if copies.count(best) > 1:
+            found[tic] = best
+    return found
+
+
+def money(kind: str, report: Report, given: dict[int, tuple[int, int]], right: dict[int, tuple[int, int]]) -> tuple[str, int | None]:
+    """The outcome for a bank, and the first tic with a wrong answer. An answer is wrong
+    when the undamaged banks gave another one on the same tic."""
+    first = next((tic for tic in sorted(given) if tic in right and given[tic] != right[tic]), None)
+    if kind == PICTURE and first is not None:
+        return WRONG, first
+    if kind == GAME and report.game_over == 1 and cause(report)[1].startswith("SQLite: "):
+        return NOTICED, first
+    return kind, first
 
 
 def outcome(report: Report, control: dict[int, str], run_ms: int, machine_alive: bool) -> str:

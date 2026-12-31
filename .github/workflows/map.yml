@@ -1,0 +1,46 @@
+name: map
+on:
+  workflow_dispatch:
+    inputs:
+      what:
+        description: gate runs 200 blocks, map runs all 4,096
+        type: choice
+        options: [gate, map]
+        default: gate
+permissions:
+  contents: read
+jobs:
+  map:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tests/test_runner.py
+      - uses: actions/cache@v4
+        with:
+          path: build
+          key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
+      - name: Build
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
+          [ -x build/virtax-vmm ] || infra/build.sh
+      - name: What this server is
+        run: uname -r; nproc; free -g; df -h /; ls -l /dev/kvm; lscpu | grep Model
+      - name: Install virtax
+        run: infra/up.sh build/virtax-vmm
+      - name: Capture the source machine
+        run: source .virtax/env && python3 runner/brainmap.py start build/guest build/freedoom1.wad
+      - name: Damage the copies
+        run: source .virtax/env && python3 runner/brainmap.py ${{ inputs.what }} | tee result.json
+      - name: What the worker said
+        if: failure()
+        run: |
+          sudo journalctl -u 'virtax*' -n 300 --no-pager || true
+          sudo find /run /var/lib/virtax -name '*.log' -newer .virtax/env 2>/dev/null | head -5 | xargs -r sudo tail -n 60
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ${{ inputs.what }}
+          path: |
+            web/data
+            result.json

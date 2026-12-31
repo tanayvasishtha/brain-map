@@ -1,0 +1,6 @@
+build/
+.virtax/
+state.json
+result.json
+__pycache__/
+web/preview/

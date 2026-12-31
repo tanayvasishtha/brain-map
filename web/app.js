@@ -4,13 +4,15 @@ const TICS_PER_SECOND = 35;
 const HOLD_S = 2.2; // the wall rests on the damage before it plays again
 const LIVE_FROM = 110; // a tile this wide plays its own recording
 const MOST_LIVE = 48;
+const NIGHT = "#0d0f22";
+const DIM = 0.16; // the screens a filter leaves out
 
 const OUTCOMES = {
   same: { label: "No change", mark: "#6d74a3", verdict: () => "Nothing happened. The game never noticed." },
-  picture: { label: "Glitched", mark: "#ff7a1a", tint: ramp([[70, 20, 0], [255, 170, 84]]), verdict: (row) => `The game glitched ${after(row)} and kept playing.` },
-  game: { label: "Game died", mark: "#ee2f78", tint: ramp([[58, 2, 28], [255, 120, 170]]), verdict: (row) => `The game died ${lived(row.frame)}. Linux kept running.` },
-  linux: { label: "Linux died", mark: "#59c9ff", tint: ramp([[4, 40, 74], [196, 240, 255]]), verdict: (row) => `Linux died ${lived(row.heart)}.` },
-  machine: { label: "Machine stopped", mark: "#ffc83d", tint: ramp([[66, 34, 0], [255, 214, 92]]), verdict: () => "The whole machine stopped." },
+  picture: { label: "Glitched", mark: "#ff7a1a", tint: ramp([[122, 46, 0], [255, 190, 110]]), verdict: (row) => `The game glitched ${after(row)} and kept playing.` },
+  game: { label: "Game died", mark: "#ee2f78", tint: ramp([[112, 6, 52], [255, 140, 184]]), verdict: (row) => `The game died ${lived(row.frame)}. Linux kept running.` },
+  linux: { label: "Linux died", mark: "#59c9ff", tint: ramp([[10, 78, 128], [206, 243, 255]]), verdict: (row) => `Linux died ${lived(row.heart)}.` },
+  machine: { label: "Machine stopped", mark: "#ffc83d", tint: ramp([[118, 78, 0], [255, 224, 120]]), verdict: () => "The whole machine stopped." },
 };
 const QUIET = ramp([[13, 15, 34], [138, 147, 205]]);
 const SIGNALS = { 4: "Illegal instruction", 6: "Aborted", 7: "Bus error", 8: "Division by zero", 11: "Segmentation fault" };
@@ -125,12 +127,29 @@ function want(index) {
 
 const frameAt = (entry, tic) => entry.clip.get(tic) ?? entry.clip.get(entry.last.findLast((other) => other <= tic));
 
+// One row of calm screens. The far wall is this strip once for every row, and the
+// broken screens on top: hundreds of draws a frame, and not thousands.
+const strip = new OffscreenCanvas(1, 1);
+function drawStrip(width, height, edges, gap) {
+  if (strip.width !== width || strip.height !== height) Object.assign(strip, { width, height });
+  const ink = strip.getContext("2d", { alpha: false });
+  ink.fillStyle = NIGHT;
+  ink.fillRect(0, 0, width, height);
+  ink.imageSmoothingQuality = "high";
+  const [x, end] = edges(0);
+  ink.drawImage(calmScreen.canvas, x, 0, end - x - gap, height);
+  for (let column = 1; column < columns; column++) {
+    const [left, right] = edges(column);
+    ink.drawImage(strip, x, 0, end - x - gap, height, left, 0, right - left - gap, height);
+  }
+}
+
 function paint(step) {
   const scale = devicePixelRatio;
   const [wide, high] = [Math.round(canvas.clientWidth * scale), Math.round(canvas.clientHeight * scale)];
   if (canvas.width !== wide || canvas.height !== high) Object.assign(canvas, { width: wide, height: high });
   pen.setTransform(1, 0, 0, 1, 0, 0);
-  pen.fillStyle = "#0d0f22";
+  pen.fillStyle = NIGHT;
   pen.fillRect(0, 0, wide, high);
   pen.imageSmoothingEnabled = view.width * scale < WIDTH;
   pen.imageSmoothingQuality = "medium";
@@ -142,20 +161,40 @@ function paint(step) {
   const near = view.width >= LIVE_FROM && tiles.length <= MOST_LIVE;
   const gap = Math.max(1, Math.round(view.width * scale * 0.012));
   const height = tileHeight();
+  const across = (column) => [Math.round((view.x + column * view.width) * scale), Math.round((view.x + (column + 1) * view.width) * scale)];
+  const down = (row) => [Math.round((view.y + row * height) * scale), Math.round((view.y + (row + 1) * height) * scale)];
+  const far = view.width < LIVE_FROM && view.x >= 0;
+  if (far) {
+    drawStrip(wide, Math.ceil(height * scale) - gap, across, gap);
+    pen.globalAlpha = only && only !== "same" ? DIM : 1;
+    for (let row = 0; row < rows(); row++) {
+      const [top, bottom] = down(row);
+      const count = Math.min(columns, page.blocks.length - row * columns);
+      const end = across(count - 1)[1];
+      pen.drawImage(strip, 0, 0, end, bottom - top - gap, 0, top, end, bottom - top - gap);
+    }
+  }
   for (const index of tiles) {
     const row = page.blocks[index];
+    const calmNow = index !== open && !broken(row, step);
+    if (far && calmNow && index !== marked && (row.outcome === "same" || !only)) continue;
     // Edges are rounded one by one, so that no seam opens between tiles.
-    const x = Math.round((view.x + (index % columns) * view.width) * scale);
-    const y = Math.round((view.y + Math.floor(index / columns) * height) * scale);
-    const w = Math.round((view.x + ((index % columns) + 1) * view.width) * scale) - x - gap;
-    const h = Math.round((view.y + (Math.floor(index / columns) + 1) * height) * scale) - y - gap;
-    pen.globalAlpha = only && only !== row.outcome && index !== open ? 0.16 : 1;
+    const [x, right] = across(index % columns);
+    const [y, bottom] = down(Math.floor(index / columns));
+    const w = right - x - gap;
+    const h = bottom - y - gap;
+    if (far) {
+      pen.globalAlpha = 1;
+      pen.fillStyle = NIGHT;
+      pen.fillRect(x, y, w, h);
+    }
+    pen.globalAlpha = only && only !== row.outcome && index !== open ? DIM : 1;
     if (index === open) {
       const entry = live.get(index);
       const frame = !unbroken && entry?.clip?.size ? frameAt(entry, tic) ?? whole : whole;
       draw(trueScreen, frame, null, difference && !unbroken ? whole : null);
       pen.drawImage(trueScreen.canvas, x, y, w, h);
-    } else if (!broken(row, step)) {
+    } else if (calmNow) {
       pen.drawImage(calmScreen.canvas, x, y, w, h);
     } else {
       const entry = near ? live.get(index) : null;

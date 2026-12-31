@@ -214,9 +214,9 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             "signal": signal,
             "said": said,
         }
-        if one["wrong"] is not None:  # what it said last, and what was right
+        if one["wrong"] is not None:  # its last wrong answer, and what was right
             given = classify.answers(one["clip"])
-            last_tic = max(tic for tic in given if tic in state["right"])
+            last_tic = max(tic for tic in given if tic in state["right"] and given[tic] != state["right"][tic])
             row["sums"] = [given[last_tic][0], state["right"][last_tic][0]]
             row["off"] = [name for name, one, other in zip(("money", "accounts", "names"), given[last_tic], state["right"][last_tic]) if one != other]
         rows.append(row)

@@ -68,7 +68,7 @@ python3 runner/brainmap.py map
 python3 -m http.server -d web 8391
 ```
 
-`gate` runs 20 undamaged copies, tries three sizes of damage on a sample of pages, and checks 100 unused pages. `map` runs every page in use. The same steps run on a GitHub-hosted runner in [`.github/workflows/map.yml`](.github/workflows/map.yml).
+`gate` runs 20 undamaged copies, tries four sizes of damage on a sample of pages, and checks 100 unused pages. `map` runs every page in use. The same steps run on a GitHub-hosted runner in [`.github/workflows/map.yml`](.github/workflows/map.yml).
 
 `tests/preview.py` makes data for the page without virtax, by damaging the game as a plain Linux process. The page labels that data as a preview.
 

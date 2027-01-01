@@ -19,7 +19,7 @@ index 390d751..fc1829d 100644
                  Step::Zero { offset, len } => into[offset..offset + len].fill(0),
              }
 diff --git a/worker/storage/src/engine/layer.rs b/worker/storage/src/engine/layer.rs
-index d4723fa..2f9770f 100644
+index d4723fa..6ce1810 100644
 --- a/worker/storage/src/engine/layer.rs
 +++ b/worker/storage/src/engine/layer.rs
 @@ -15,6 +15,7 @@ use super::format::{
@@ -71,7 +71,7 @@ index d4723fa..2f9770f 100644
 +        &self,
 +        cursor: (u64, u64),
 +        to: u64,
-+    ) -> (Vec<super::extents::Extent>, Option<(u64, u64)>) {
++    ) -> (Vec<Extent>, Option<(u64, u64)>) {
 +        let map = self
 +            .map
 +            .read()
@@ -152,7 +152,7 @@ index 2cd1848..18ac6e0 100644
  pub use room::RoomKept;
 diff --git a/worker/storage/src/engine/patrol.rs b/worker/storage/src/engine/patrol.rs
 new file mode 100644
-index 0000000..8abd6d4
+index 0000000..ad607b2
 --- /dev/null
 +++ b/worker/storage/src/engine/patrol.rs
 @@ -0,0 +1,268 @@
@@ -171,7 +171,7 @@ index 0000000..8abd6d4
 +
 +use super::cluster::LayerName;
 +use super::engine::Engine;
-+use super::extents::Extent;
++use super::format::Extent;
 +use super::layer::{AppendError, CopyFor, Layer, Moving};
 +use super::store::StoreError;
 +use super::sums::{Found, Missing};
@@ -425,7 +425,7 @@ index 0000000..8abd6d4
 +    }
 +}
 diff --git a/worker/storage/src/engine/store.rs b/worker/storage/src/engine/store.rs
-index 15d4811..8d740ca 100644
+index 15d4811..90921cb 100644
 --- a/worker/storage/src/engine/store.rs
 +++ b/worker/storage/src/engine/store.rs
 @@ -119,6 +119,8 @@ pub enum StoreError {
@@ -437,14 +437,10 @@ index 15d4811..8d740ca 100644
  }
  
  fn io(what: impl Into<String>) -> impl FnOnce(io::Error) -> StoreError {
-@@ -1218,6 +1220,15 @@ impl LayerStore {
+@@ -1218,6 +1220,11 @@ impl LayerStore {
          }
      }
  
-+    pub(super) fn chunk_size(&self) -> u64 {
-+        self.chunk
-+    }
-+
 +    /// Whether the log's bytes at `at` are in this worker's copy.
 +    pub(super) fn is_here(&self, at: u64) -> bool {
 +        at >= self.local_from() || self.has(at / self.chunk)
@@ -453,7 +449,7 @@ index 15d4811..8d740ca 100644
      fn has(&self, chunk: u64) -> bool {
          let have = self.have.read().unwrap_or_else(PoisonError::into_inner);
          have.get((chunk / 64) as usize)
-@@ -2112,7 +2123,7 @@ impl LayerStore {
+@@ -2112,7 +2119,7 @@ impl LayerStore {
      }
  
      /// Reads `into` from the pool's place of the log at `at`, kept nowhere.

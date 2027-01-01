@@ -234,7 +234,7 @@
 +        let mut data = vec![0; len];
 +        let pushed = self.pushed_where_failed();
 +        self.store
-+            .read_through(at, &mut data, pushed)?;
++            .read_counted(at, &mut data, pushed, &mut |_, _| {})?;
 +        if data_crc(&data) == sum {
 +            return Ok(data);
 +        }

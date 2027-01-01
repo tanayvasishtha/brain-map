@@ -8,6 +8,29 @@ defaults:
   run:
     shell: bash
 jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [plain, checked]
+    name: virtax's own tests (${{ matrix.which }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
+      - run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
+      - if: matrix.which == 'checked'
+        run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
+      - name: Test
+        run: |
+          cd virtax; cargo test --release -p virtax-storage --no-fail-fast > ../tests.txt 2>&1 || true
+          grep -aE '^test result|^test .*(FAILED|failed)|^error|panicked at|Running ' ../tests.txt | cut -c1-300 | sort | uniq -c
+          grep -a '^test result' ../tests.txt | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests ${{ matrix.which }}
+          path: tests.txt
   build:
     runs-on: ubuntu-26.04
     timeout-minutes: 90

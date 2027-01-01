@@ -10,10 +10,10 @@ jobs:
       fail-fast: false
       matrix:
         which: [plain, checked]
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     name: repeat (${{ matrix.which }}, ${{ matrix.part }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 90
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
@@ -21,11 +21,20 @@ jobs:
       - if: matrix.which == 'checked'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - run: |
-          cd virtax; cargo test --release -p virtax-storage --test engine --no-run
-          for name in a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop power_loss::a_checkpoint_begun_before_another_syncs_failure_never_speaks_for_its_part; do
-            bad=0
-            for i in $(seq 15); do
-              cargo test --release -p virtax-storage --test engine -- --exact $name --test-threads 1 > ../one.txt 2>&1 || { bad=$((bad + 1)); grep -a -A2 'panicked at' ../one.txt | cut -c1-400 | head -4; }
-            done
-            echo "RESULT $name failed $bad of 15"
+          cd virtax
+          # Says both numbers, on both sides.
+          python3 - <<'PY'
+          import pathlib
+          p = pathlib.Path("worker/storage/tests/engine.rs"); t = p.read_text()
+          a = 'assert!(local_files(&place, "worker-0", "v-0") <= held(&place.record, "v-0"));'
+          assert t.count(a) == 1
+          p.write_text(t.replace(a, 'let (l, h) = (local_files(&place, "worker-0", "v-0"), held(&place.record, "v-0")); assert!(l <= h, "local {l} pool {h}");'))
+          PY
+          cargo test --release -p virtax-storage --test engine --no-run
+          name=a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches; bad=0
+          for i in $(seq 12); do
+            began=$(date +%s); what=ok
+            timeout 300 cargo test --release -p virtax-storage --test engine -- --exact $name --test-threads 1 > ../one.txt 2>&1 || { bad=$((bad + 1)); what="FAILED $(grep -a -A1 'panicked at' ../one.txt | tail -1 | cut -c1-200)"; }
+            echo "RUN $i $(($(date +%s) - began)) s $what"
           done
+          echo "RESULT failed $bad of 12"

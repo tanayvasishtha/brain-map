@@ -29,17 +29,24 @@ def main() -> None:
     took: dict[str, list[float]] = {}
 
     def time_of(what: str, command: str) -> None:
-        cluster.inside(machine, "sync; echo 3 > /proc/sys/vm/drop_caches")
-        # The machine's own clock: what it takes to start a command in it is left out.
-        said = cluster.inside(machine, f"a=$(cut -d' ' -f1 /proc/uptime); {command} 2>/dev/null; b=$(cut -d' ' -f1 /proc/uptime); echo $a $b")
+        # The machine's own clock: what it takes to start a command in it is left out. An error ends the run.
+        said = cluster.inside(machine, f"set -e; sync; echo 3 > /proc/sys/vm/drop_caches; a=$(cut -d' ' -f1 /proc/uptime); {command}; b=$(cut -d' ' -f1 /proc/uptime); echo $a $b")
         began, ended = map(float, said.split()[-2:])
         took.setdefault(what, []).append(round(ended - began, 2))
 
     # Random, and made beforehand in the machine's memory: zeros could be stored as none.
-    cluster.inside(machine, "mkdir -p /r && mount -t tmpfs none /r; dd if=/dev/urandom of=/r/64 bs=1M count=64")
+    cluster.inside(machine, "set -e; mkdir -p /r; mount -t tmpfs none /r; dd if=/dev/urandom of=/r/64 bs=1M count=64")
+    try:
+        cluster.inside(machine, "set -e; dd if=/r/64 of=/data/try bs=4k count=8 oflag=direct")
+        past = "oflag=direct"
+    except cluster.VxError as error:
+        # Each write then waits until it is on the disk, so that small ones stay small.
+        print(f"no direct writes here, so the disk is mounted to write at once: {error}", flush=True)
+        cluster.inside(machine, "mount -o remount,sync /data")
+        past = ""
     for _ in range(ROUNDS):
-        time_of("write 512 MiB, 1 MiB at a time", "for i in 0 1 2 3 4 5 6 7; do dd if=/r/64 of=/data/big bs=1M seek=$((i * 64)) conv=notrunc oflag=direct; done")
-        time_of("write 64 MiB, 4 KiB at a time", "dd if=/r/64 of=/data/small bs=4k conv=notrunc oflag=direct")
+        time_of("write 512 MiB, 1 MiB at a time", f"for i in 0 1 2 3 4 5 6 7; do dd if=/r/64 of=/data/big bs=1M seek=$((i * 64)) conv=notrunc {past}; done")
+        time_of("write 64 MiB, 4 KiB at a time", f"dd if=/r/64 of=/data/small bs=4k conv=notrunc {past}")
     time.sleep(20)
     for _ in range(ROUNDS):
         subprocess.run(["systemctl", "restart", UNIT], check=True)

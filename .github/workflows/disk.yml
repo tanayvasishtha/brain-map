@@ -1,5 +1,11 @@
 name: disk
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      tests:
+        description: Run virtax's own storage tests too (about an hour)
+        type: boolean
+        default: true
 permissions:
   contents: read
 defaults:
@@ -7,6 +13,7 @@ defaults:
     shell: bash
 jobs:
   tests:
+    if: inputs.tests
     strategy:
       fail-fast: false
       matrix:

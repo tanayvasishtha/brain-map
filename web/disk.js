@@ -24,6 +24,8 @@ function steps({ hits, reads, pool }) {
   const hurt = (before, hit) => all((block) => (hit.has(block) ? "wrong" : before[block]));
   const given = (read, ...hits) => all((block) => (read[block] === "w" ? "wrong" : read[block] === "e" ? "refused" : hits.some((hit) => hit.has(block)) ? "mended" : "right"));
   const one = given(reads.damaged, first);
+  // A restart is not harmless to damage: virtax reads back what it wrote last, and checks that.
+  const again = all((block) => (first.has(block) ? (reads.restarted[block] === "w" ? "wrong" : "mended") : "right"));
   const two = given(reads.restarted, first, second);
   const hidden = hurt(two, pooled);
   const three = given(reads.patrolled, first, second, pooled);
@@ -31,7 +33,7 @@ function steps({ hits, reads, pool }) {
     all(() => "right"),
     hurt(all(() => "right"), first),
     one,
-    hurt(one, second),
+    hurt(again, second),
     two,
     hidden,
     all((block) => (pooled.has(block) && pool[block] === "r" ? "mended" : hidden[block])),
@@ -47,8 +49,8 @@ const STORY = [
   ["Damage 500 blocks", () => `One virtax disk holds ${many(sides[0].steps[0].length)} known blocks. The server keeps them, and the pool keeps a second copy.`],
   ["Let the machine read", () => "One bit is flipped in each of 500 blocks, in the server's copy. The pool's copy is still good."],
   ["Restart, damage 500 more", () => "virtax keeps a checksum with each write, and its reads do not check it. With the change they do, and the good copy comes from the pool.", true],
-  ["Let the machine read", () => "The storage server was started again, and a bit is flipped in 500 other blocks."],
-  ["Damage 250 in the pool", () => "What was written before the restart is checked as well.", true],
+  ["Let the machine read", () => "The storage server was started again. virtax checks its newest writes then, and took the first 500 from the pool by itself. Now 500 others are damaged."],
+  ["Damage 250 in the pool", () => "So virtax checks after a stop, and not when a machine reads. The change does both.", true],
   ["Wait for the patrol", () => "Now the damage is in the pool's copy only. No machine reads that copy, so nobody would know."],
   ["Damage the server's copy", () => `The change reads the pool in the background. After ${wait()} it had found all 250 and written them there again.`],
   ["Let the machine read", () => "Later the server's copy of the same 250 blocks goes bad too."],

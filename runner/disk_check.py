@@ -2,7 +2,7 @@
 
 A machine writes known blocks. Then bits of them are changed in the server's files, in the pool, and
 in both at once. Each time diskcheck looks, the machine reads, diskcheck repairs with the storage
-server stopped, and the machine reads again. Needs TRIAL and STORAGE_UNIT, as disk.py does.
+server and the worker stopped, and the machine reads again. Needs TRIAL and STORAGE_UNIT, as disk.py does.
 """
 from __future__ import annotations
 
@@ -13,9 +13,10 @@ import sys
 import time
 
 import cluster
-from disk import BLOCKS, POOL, RUN, STORE, UNIT, block, flip, here, places, read, restart, say
+from disk import BLOCKS, POOL, RUN, STORE, UNIT, block, flip, here, places, read, say
 
 PROGRAM = sys.argv[1]
+WORKER = "virtax-worker"
 
 
 def diskcheck(*options: str) -> dict[str, object]:
@@ -25,6 +26,12 @@ def diskcheck(*options: str) -> dict[str, object]:
         return {"exit": 2, "said": done.stderr.strip()[:300]}
     *found, sums = map(json.loads, done.stdout.splitlines())
     return {"exit": done.returncode, "seconds": round(time.monotonic() - began, 2), **sums, "disks": sorted({one["disk"] for one in found})}
+
+
+def screen(*options: str) -> list[str]:
+    """What a person sees: the first lines and the last ones."""
+    lines = subprocess.run([PROGRAM, *options, STORE, POOL], capture_output=True, text=True, check=False, timeout=600).stdout.splitlines()
+    return lines if len(lines) < 12 else [*lines[:3], f"... {len(lines) - 9} lines ...", *lines[-6:]]
 
 
 def main() -> None:
@@ -51,10 +58,13 @@ def main() -> None:
                 for at in blocks[number]:
                     flip(path, at, chance)
         say(f"500 blocks damaged in {name}", diskcheck())
+        say("on the screen", screen())
         say("the machine reads", read(machine, hit))
-        subprocess.run(["systemctl", "stop", UNIT], check=True)
-        say("repaired", diskcheck("--repair"))
-        restart()
+        # The worker has the pool open too. Machines go on without either.
+        subprocess.run(["systemctl", "stop", WORKER, UNIT], check=True)
+        say("repaired", diskcheck("--repair") if copies > 1 else screen("--repair"))
+        subprocess.run(["systemctl", "start", UNIT, WORKER], check=True)
+        time.sleep(15)
         say("diskcheck again", diskcheck())
         say("the machine reads", read(machine, hit))
         say("whole in each", {"server": len(set().union(*here().values())), "pool": len(places(POOL))})

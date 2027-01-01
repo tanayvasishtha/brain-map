@@ -153,6 +153,31 @@ class Diskcheck(unittest.TestCase):
         self.assertEqual((code, [one["right"] for one in found], sums["lost"]), (1, ["both", "both"], 0))
         self.repaired(2)
 
+    def test_the_same_byte_of_both_copies(self):
+        self.store.flip("server", self.store.at[1] + BLOCK + 10, 1)
+        self.store.flip("pool", self.store.at[1] + BLOCK + 10, 128)
+        self.assertEqual([one["right"] for one in self.store.run()[1]], ["both", "both"])
+        self.repaired(2)
+
+    def test_two_ruined_stretches(self):
+        for copy, at in (("server", 100), ("pool", 9000)):
+            for i in range(600):
+                self.store.flip(copy, self.store.at[1] + BLOCK + at + i, 255)
+        self.repaired(2)
+
+    def test_an_old_version_is_not_called_lost(self):
+        name, log = self.store.name, self.store.log
+        for path, base in ((self.store.server, 0), (self.store.pool, SEGMENT)):
+            self.store.write(path, base + BLOCK + len(log), record(name, 6, [(1000, b"new!" * BLOCK)]))  # over all of batch 1's first run
+        for copy in ("server", "pool"):
+            self.store.flip(copy, self.store.at[1] + BLOCK + 10)
+        code, found, sums = self.store.run()
+        self.assertEqual((code, found, sums["lost"], sums["old"]), (0, [], 0, 2))
+        for copy in ("server", "pool"):  # and one that is not written over
+            self.store.flip(copy, self.store.at[1] + BLOCK * 5 + 10)
+        code, _, sums = self.store.run()
+        self.assertEqual((code, sums["lost"], sums["old"]), (1, 2, 2))
+
     def test_the_same_bit_of_both_copies_is_lost_and_left_alone(self):
         for copy in ("server", "pool"):
             self.store.flip(copy, self.store.at[1] + BLOCK + 10)

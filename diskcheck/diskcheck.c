@@ -101,11 +101,23 @@ typedef struct {
     Way way;
 } Finding;
 
+// Where the log says a stretch of the disk was written. A later place in the log wins.
+typedef struct {
+    uint64_t tag, place, sector;
+    uint32_t sectors;
+} Write;
+
 typedef struct {
     Finding *all;
-    size_t count, room;
+    Write *writes;
+    size_t count, room, write_count, write_room;
     uint64_t runs, bytes;
 } Found;
+
+static void note(Found *found, Write one) {
+    if (found->write_count == found->write_room && !(found->writes = realloc(found->writes, (found->write_room = found->write_room * 2 + 256) * sizeof one))) fail("out of memory");
+    found->writes[found->write_count++] = one;
+}
 
 static void add(Found *found, Finding one) {
     if (found->count == found->room && !(found->all = realloc(found->all, (found->room = found->room * 2 + 64) * sizeof one))) fail("out of memory");
@@ -174,23 +186,29 @@ static bool record_right(const Segment *segment, const uint8_t *record, uint32_t
 // the checksum says which: a CRC is linear, so each place flips a known set of its 32 bits, and
 // the places to change are the one answer to 32 equations. With CHOICES places or fewer, a
 // wrong answer passes once in 65,536 at most. Leaves the right bytes in both.
-// A place is one byte where few differ, and otherwise a row of them, as a ruined block is.
-static bool choose_by(uint8_t *a, uint8_t *b, uint32_t len, uint32_t right, bool rows) {
-    struct { uint32_t from, to; } places[CHOICES];
-    uint32_t count = 0, one = 0;
-    for (uint32_t i = 0; i < len; i++) {
-        if (a[i] == b[i]) continue;
-        if (rows && count && places[count - 1].to == i) { places[count - 1].to++; continue; }
-        if (count == CHOICES) return false;
-        places[count].from = i, places[count++].to = i + 1;
+// A place is one bit where few differ, else one byte, else a row of bytes, as a ruined block is.
+static bool choose(uint8_t *a, uint8_t *b, uint32_t len, uint32_t right) {
+    struct { uint32_t from, to; uint8_t mask; } places[CHOICES];
+    uint32_t count = CHOICES + 1, one = 0;
+    for (int size = 0; size < 3 && count > CHOICES; size++) {
+        count = 0;
+        for (uint32_t i = 0; i < len && count <= CHOICES; i++) {
+            uint8_t change = a[i] ^ b[i];
+            if (size == 2 && change && count && places[count - 1].to == i) { places[count - 1].to++; continue; }
+            while (change && count <= CHOICES) {
+                uint8_t mask = size ? 255 : change & -change;
+                if (count < CHOICES) places[count].from = i, places[count].to = i + 1, places[count].mask = mask;
+                count++, change &= (uint8_t)~mask;
+            }
+        }
     }
-    if (!count) return false;
+    if (!count || count > CHOICES) return false;
     static const uint8_t none[BLOCK];
     uint32_t sums[CHOICES], picks[CHOICES], wanted = crc(a, len) ^ right, answer = 0;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t sum = 0;
         for (uint32_t at = places[i].from; at < places[i].to; at++) {
-            uint8_t change = a[at] ^ b[at];
+            uint8_t change = (a[at] ^ b[at]) & places[i].mask;
             sum = raw(sum, &change, 1);
         }
         for (uint32_t left = len - places[i].to; left; left -= left < BLOCK ? left : BLOCK) sum = raw(sum, none, left < BLOCK ? left : BLOCK);
@@ -204,16 +222,10 @@ static bool choose_by(uint8_t *a, uint8_t *b, uint32_t len, uint32_t right, bool
         if (wanted & one) wanted ^= sums[i], answer ^= picks[i];
     }
     if (wanted) return false;
-    for (uint32_t i = 0; i < count; i++) {
-        uint32_t from = places[i].from, size = places[i].to - from;
-        if (answer >> i & 1) memcpy(a + from, b + from, size);
-    }
+    for (uint32_t i = 0; i < count; i++)
+        for (uint32_t at = places[i].from; answer >> i & 1 && at < places[i].to; at++) a[at] ^= (a[at] ^ b[at]) & places[i].mask;
     memcpy(b, a, len);
     return crc(a, len) == right;
-}
-
-static bool choose(uint8_t *a, uint8_t *b, uint32_t len, uint32_t right) {
-    return choose_by(a, b, len, right, false) || choose_by(a, b, len, right, true);
 }
 
 static uint32_t differ(const uint8_t *a, const uint8_t *b, uint32_t len, uint32_t *first) {
@@ -295,6 +307,7 @@ static void walk(Segment *segment, Found *found) {
         for (unsigned i = 0; i < u16(record + 6); i++) {
             const uint8_t *entry = record + ENTRIES_AT + i * ENTRY;
             uint32_t len = u32(entry + 8) * 512, sum = u32(entry + 16);
+            note(found, (Write){segment->tag, (uint64_t)segment->ordinal * SEGMENT + at, u64(entry), u32(entry + 8)});
             if (entry[12] != 1 || !len) continue;
             bool right[2];
             for (int c = 0; c < 2; c++) right[c] = copies[c].path && crc(copies[c].data + from, len) == sum;
@@ -310,7 +323,18 @@ static Segment *segments;
 static size_t segment_count, segment_room, next_segment;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static bool repair, as_json, failed_write;
-static struct { uint64_t segments, runs, bytes, damaged[2], records, missing, by_copy, by_choice, lost, written; } sums;
+static struct { uint64_t segments, runs, bytes, damaged[2], records, missing, by_copy, by_choice, lost, old, written; } sums;
+static Found everything;  // the writes of all segments
+
+// A run with no right copy, until it is known whether the disk still has any of it.
+typedef struct {
+    const Segment *segment;
+    Finding one;
+    Write write;
+    uint8_t *over;  // per sector: written again later
+} Loss;
+static Loss *losses;
+static size_t loss_count, loss_room;
 
 static void say(const Segment *segment, const Finding *one) {
     static const char *const WAYS[] = {"the other copy is right", "both copies are damaged, and the checksum says which bytes of each are right", "no copy is right"};
@@ -337,6 +361,46 @@ static bool put(const Copy *copy, const Finding *one) {
     done = done && !fsync(file);
     if (file >= 0) close(file);
     return done;
+}
+
+static void count(const Segment *segment, const Finding *one) {
+    say(segment, one);
+    sums.damaged[one->copy]++, sums.records += one->disk < 0;
+    *(one->way == LOST ? &sums.lost : one->way == MENDED_BY_COPY ? &sums.by_copy : &sums.by_choice) += 1;
+}
+
+static int by_sector(const void *a, const void *b) {
+    const Loss *x = a, *y = b;
+    return (x->write.sector > y->write.sector) - (x->write.sector < y->write.sector);
+}
+
+// Old versions stay in the log, and in places of the pool that are free again. Nothing reads those.
+static void judge_losses(void) {
+    uint64_t longest = 0;
+    qsort(losses, loss_count, sizeof *losses, by_sector);
+    for (size_t i = 0; i < loss_count; i++)
+        if (losses[i].write.sectors > longest) longest = losses[i].write.sectors;
+    for (size_t i = 0; loss_count && i < everything.write_count; i++) {
+        const Write *later = &everything.writes[i];
+        uint64_t end = later->sector + later->sectors;
+        size_t low = 0, high = loss_count;
+        while (low < high) {  // the first that can reach into this write
+            size_t middle = (low + high) / 2;
+            if (losses[middle].write.sector + longest <= later->sector) low = middle + 1;
+            else high = middle;
+        }
+        for (; low < loss_count && losses[low].write.sector < end; low++) {
+            const Write *lost = &losses[low].write;
+            if (lost->tag != later->tag || lost->place >= later->place) continue;
+            uint64_t from = lost->sector > later->sector ? lost->sector : later->sector, to = lost->sector + lost->sectors < end ? lost->sector + lost->sectors : end;
+            if (from < to) memset(losses[low].over + (from - lost->sector), 1, to - from);
+        }
+    }
+    for (size_t i = 0; i < loss_count; i++) {
+        if (memchr(losses[i].over, 0, losses[i].write.sectors)) count(losses[i].segment, &losses[i].one);
+        else sums.old++;
+        free(losses[i].over);
+    }
 }
 
 static void check(Segment *segment, Found *found) {
@@ -368,7 +432,7 @@ static void *work(void *unused) {
         check(segment, &found);
         if (any(&found) && !repair) {  // a write may have been under way: what is still so a second later is damage
             sleep(1);
-            free(found.all);
+            free(found.all), free(found.writes);
             check(segment, &found);
         }
         pthread_mutex_lock(&lock);
@@ -376,15 +440,21 @@ static void *work(void *unused) {
         for (size_t i = 0; i < found.count; i++) {
             const Finding *one = &found.all[i];
             if (one->held || one->missing) { sums.missing++; continue; }
-            say(segment, one);
-            sums.damaged[one->copy]++, sums.records += one->disk < 0;
-            *(one->way == LOST ? &sums.lost : one->way == MENDED_BY_COPY ? &sums.by_copy : &sums.by_choice) += 1;
+            if (one->way == LOST && one->disk >= 0) {
+                if (loss_count == loss_room && !(losses = realloc(losses, (loss_room = loss_room * 2 + 64) * sizeof *losses))) fail("out of memory");
+                Loss *loss = &losses[loss_count++];
+                *loss = (Loss){segment, *one, {segment->tag, (uint64_t)segment->ordinal * SEGMENT + one->at, (uint64_t)one->disk / 512, one->len / 512}, calloc(one->len / 512, 1)};
+                if (!loss->over) fail("out of memory");
+                continue;
+            }
+            count(segment, one);
             if (!repair || one->way == LOST) continue;
             if (put(&segment->copies[one->copy], one)) sums.written++;
             else failed_write = true, fprintf(stderr, "diskcheck: could not write %s: %s\n", segment->copies[one->copy].path, strerror(errno));
         }
+        for (size_t i = 0; i < found.write_count; i++) note(&everything, found.writes[i]);
         pthread_mutex_unlock(&lock);
-        free(found.all);
+        free(found.all), free(found.writes);
     }
     for (int c = 0; c < 2; c++) munmap(data[c], SEGMENT), free(held[c]);
     return NULL;
@@ -477,7 +547,7 @@ static void refuse_if_running(char *const *paths, int count) {
             for (int i = 0; i < count; i++) {
                 if (!realpath(paths[i], real)) continue;
                 size_t size = strlen(real);
-                if (!strncmp(to, real, size) && (!to[size] || to[size] == '/')) fail("process %s has %s open. Stop virtax's storage server first, on every server that uses this pool. Nothing was written.", process->d_name, to);
+                if (!strncmp(to, real, size) && (!to[size] || to[size] == '/')) fail("process %s has %s open. First stop virtax-worker and virtax-storage, on every server that uses this pool. Nothing was written.", process->d_name, to);
             }
         }
         closedir(files);
@@ -506,16 +576,18 @@ int main(int count, char **words) {
         if (pthread_create(&threads[i], NULL, work, NULL)) fail("could not start a thread");
     for (int i = 0; i < workers; i++) pthread_join(threads[i], NULL);
 
+    judge_losses();
     uint64_t damaged = sums.damaged[0] + sums.damaged[1];
     if (as_json) {
-        printf("{\"segments\": %llu, \"runs\": %llu, \"bytes\": %llu, \"damaged_server\": %llu, \"damaged_pool\": %llu, \"records\": %llu, \"right_by_copy\": %llu, \"right_by_checksum\": %llu, \"lost\": %llu, \"not_written\": %llu, \"repaired\": %llu, \"not_checked\": %llu}\n",
-               (unsigned long long)sums.segments, (unsigned long long)sums.runs, (unsigned long long)sums.bytes, (unsigned long long)sums.damaged[0], (unsigned long long)sums.damaged[1], (unsigned long long)sums.records, (unsigned long long)sums.by_copy, (unsigned long long)sums.by_choice, (unsigned long long)sums.lost, (unsigned long long)sums.missing, (unsigned long long)sums.written, (unsigned long long)others);
+        printf("{\"segments\": %llu, \"runs\": %llu, \"bytes\": %llu, \"damaged_server\": %llu, \"damaged_pool\": %llu, \"records\": %llu, \"right_by_copy\": %llu, \"right_by_checksum\": %llu, \"lost\": %llu, \"old\": %llu, \"not_written\": %llu, \"repaired\": %llu, \"not_checked\": %llu}\n",
+               (unsigned long long)sums.segments, (unsigned long long)sums.runs, (unsigned long long)sums.bytes, (unsigned long long)sums.damaged[0], (unsigned long long)sums.damaged[1], (unsigned long long)sums.records, (unsigned long long)sums.by_copy, (unsigned long long)sums.by_choice, (unsigned long long)sums.lost, (unsigned long long)sums.old, (unsigned long long)sums.missing, (unsigned long long)sums.written, (unsigned long long)others);
     } else {
         printf("checked %.1f MiB in %llu runs of %llu segments\n", (double)sums.bytes / (1 << 20), (unsigned long long)sums.runs, (unsigned long long)sums.segments);
         if (!damaged) printf("nothing is damaged\n");
         else printf("%llu damaged in the server's copies, %llu in the pool's: %llu right in the other copy, %llu can be put together from both, %llu lost\n", (unsigned long long)sums.damaged[0], (unsigned long long)sums.damaged[1], (unsigned long long)sums.by_copy, (unsigned long long)sums.by_choice, (unsigned long long)sums.lost);
         if (repair) printf("repaired %llu\n", (unsigned long long)sums.written);
-        else if (sums.by_copy + sums.by_choice) printf("to repair: stop the storage server, and run this again with --repair\n");
+        else if (sums.by_copy + sums.by_choice) printf("to repair: systemctl stop virtax-worker virtax-storage, run this again with --repair, and start both\n");
+        if (sums.old) printf("%llu more are old versions that were written over since, and no disk has them any more\n", (unsigned long long)sums.old);
         if (sums.missing) printf("%llu are in one copy only so far, which is normal while virtax is moving data\n", (unsigned long long)sums.missing);
         if (others) printf("%llu segments of the pool hold memory or maps, which this does not check\n", (unsigned long long)others);
     }

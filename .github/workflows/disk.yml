@@ -1,0 +1,33 @@
+name: disk
+on:
+  push:
+    branches: [disk-trial]
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  disk:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            build/virtax-vmm
+            build/guest-doom
+            build/guest-bank
+            build/guest-bank-checked
+            build/freedoom1.wad
+          key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
+      - run: infra/up.sh build/virtax-vmm
+      - name: Damage a disk
+        run: source .virtax/env && sudo -E env "PATH=$PATH" python3 runner/disk.py
+      - name: What the storage server said
+        if: always()
+        run: |
+          source .virtax/env; vx machine create --help | sed -n 1,60p; vx machine plug --help | head -30
+          sudo find /var/lib/virtax/storage -maxdepth 4 | head -60; ps -eo pid,args | grep -i virtax | head -20
+          sudo journalctl -u 'virtax*' --no-pager | grep -iE 'WARN|ERROR|checksum|torn|corrupt' | tail -n 60 || true

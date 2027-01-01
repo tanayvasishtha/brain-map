@@ -377,7 +377,7 @@ static int by_sector(const void *a, const void *b) {
 // Old versions stay in the log, and in places of the pool that are free again. Nothing reads those.
 static void judge_losses(void) {
     uint64_t longest = 0;
-    qsort(losses, loss_count, sizeof *losses, by_sector);
+    if (loss_count) qsort(losses, loss_count, sizeof *losses, by_sector);
     for (size_t i = 0; i < loss_count; i++)
         if (losses[i].write.sectors > longest) longest = losses[i].write.sectors;
     for (size_t i = 0; loss_count && i < everything.write_count; i++) {

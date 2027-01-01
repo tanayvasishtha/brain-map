@@ -103,6 +103,8 @@ class Store:
 
     def run(self, *options, env=None):
         done = subprocess.run([PROGRAM, "--json", *options, self.root, self.pool], capture_output=True, text=True, env={**os.environ, **(env or {})}, timeout=60)
+        if "Sanitizer" in done.stderr:
+            raise AssertionError(done.stderr)
         lines = [json.loads(line) for line in done.stdout.splitlines()]
         return done.returncode, lines[:-1], lines[-1] if lines else done.stderr
 

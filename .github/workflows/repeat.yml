@@ -10,21 +10,22 @@ jobs:
       fail-fast: false
       matrix:
         which: [plain, checked]
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3]
     name: repeat (${{ matrix.which }}, ${{ matrix.part }})
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
-      - run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
+      - run: git clone -q --depth 1 -b v0.1.30 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
       - if: matrix.which == 'checked'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - run: |
           cd virtax; cargo test --release -p virtax-storage --test engine --no-run
-          # Together with their neighbours, as in a full run.
-          for i in $(seq 6); do
-            cargo test --release -p virtax-storage --test engine follow:: > ../one.txt 2>&1 || true
-            grep -aE '^test .*FAILED|^test result' ../one.txt | sed 's/^/RESULT /'
-            grep -a -A2 "^thread 'follow::a_short_pool" ../one.txt | cut -c1-700 || true
+          for name in a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop power_loss::a_checkpoint_begun_before_another_syncs_failure_never_speaks_for_its_part; do
+            bad=0
+            for i in $(seq 15); do
+              cargo test --release -p virtax-storage --test engine -- --exact $name --test-threads 1 > ../one.txt 2>&1 || { bad=$((bad + 1)); grep -a -A2 'panicked at' ../one.txt | cut -c1-400 | head -4; }
+            done
+            echo "RESULT $name failed $bad of 15"
           done

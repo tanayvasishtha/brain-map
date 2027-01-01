@@ -1,22 +1,73 @@
 # Brain Map
 
-Brain Map copies one running computer thousands of times, wrecks a different page of memory in each copy before its next instruction, and records what happens. The result is a wall of screens: some copies never notice, some glitch, some lose the game, some lose Linux.
+**One running computer, copied 2,376 times. In each copy, a different page of memory is wrecked before its next instruction.**
 
-![The wall: 2,376 small screens of Doom, each coloured by what became of that copy. 1,141 show no change, 97 glitched, 541 lost the game, 380 lost Linux, and 217 stopped.](results/wall.png)
+![The film: a computer playing Doom smears everything that moves after losing 4 KiB of memory. Then 2,376 copies of it fill a wall, each loses a different page, and the wall fills with colours: 97 glitched, 541 lost the game, 380 lost Linux, 217 stopped.](clips/doom.webp)
 
-The computer plays Doom. Then the same thing is done to a bank running on SQLite, one byte at a time. In 191 of 9,332 copies the bank's data went wrong while SQLite's own check said "ok".
+Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every copy from outside, and draws a map of what a running computer can lose. Doom came first. Then the same patch was pointed at a bank on SQLite, and the same question at virtax's own disks. Both gave out wrong data with no error, and this repository has a change for each.
 
-The wall showed where those errors hide, and the cause was in SQLite's source. With a [change of about 40 lines](patch/sqlite-check-log-reads.patch), the same experiment leaves 4 silent errors instead of 191.
+| | What was damaged | What happened | With the change |
+|---|---|---|---|
+| [Doom](#what-it-found-in-doom) | One page in each of 2,376 copies | Every page of Doom's code was fatal. 6 in 10 of Linux's changed nothing on screen | |
+| [A bank on SQLite](#what-it-found-in-a-bank) | One byte in each of 9,332 copies | **191** banks wrong, and SQLite said "ok" | **4**, with [about 40 lines](patch/sqlite-check-log-reads.patch) |
+| [virtax's disks](#what-it-found-in-virtax) | One bit in a block, in one copy or both | **850** of 2,000 blocks read wrong, no error | **0** wrong, and 100 errors where both copies were bad, with [about 1,200 lines](patch/virtax-check-disk-reads.patch) |
 
-virtax had the same gap in its own disks: one flipped bit on the server, and a machine is given the wrong data with no error. With [`patch/virtax-check-disk-reads.patch`](patch/virtax-check-disk-reads.patch) the storage server checks what it reads from its own copy, repairs it from the second copy in the pool, and looks through the pool for damage that no read would show.
+**See it on any computer.** The recordings are in the repository:
 
-![Left, 2,000 blocks of a virtax disk as a machine read them, 850 of them wrong with no error. Right, the same damage with the change: none wrong, 100 refused with an error.](results/disk.png)
+```sh
+git clone https://github.com/tanayvasishtha/brain-map
+python3 -m http.server -d brain-map/web 8391
+```
 
-It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
+Open `http://localhost:8391`, and click any screen on the wall to play it. To make the maps yourself, see [Run it](#run-it).
+
+Made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["One virtax machine<br>plays Doom"] --> B["virtax captures<br>a point of it, once"]
+    B --> C["Undamaged copies show<br>which pages are used"]
+    B --> D["One new copy<br>for each page used"]
+    C --> D
+    D --> E["Patched virtax-vmm<br>wrecks the page while<br>every processor is held"]
+    E --> F["The vmm reads the screen<br>through its own mapping"]
+    F --> G["Compared frame by frame<br>with undamaged copies"]
+```
+
+![A recorded run: the list of virtax machines as 60 damaged copies start, run and go, 6 at a time.](clips/live.webp)
+
+*A recorded run of 60 pages on one free GitHub runner, 3 times as fast as it was.*
+
+1. One virtax machine boots with 128 MiB of memory and plays Freedoom's built-in demo. The game's clock is its frame counter, so every copy draws the same frame at the same tic.
+2. The runner captures a point of it, once.
+3. Undamaged copies run first. A restored machine's memory starts unmapped, so `/proc/self/pagemap` in its vmm lists the pages a copy used. Pages no copy used cannot change the outcome, so they are left out.
+4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites that page with noise while every processor is still held.
+5. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
+6. Each copy is compared with undamaged copies, frame by frame.
+7. Just before the capture, the game lists which page holds which part of it: a sprite, a wall, a piece of its code. Linux's own tables name the rest. A page can hold several things, and the name is the biggest one. The wall shows it next to the damage, and "What matters most" ranks the parts by how often wrecking one of their pages killed something.
+
+<details>
+<summary><b>How each outcome is decided</b></summary>
+
+| Outcome | How it is decided |
+|---|---|
+| No change | Every frame matches the undamaged copies |
+| Glitched | A frame differs, and the game goes on |
+| Game died | The game ended or stopped drawing, and a second process in the guest still counts |
+| Linux died | That process stopped counting too |
+| Machine stopped | virtax says the machine no longer runs |
+| Wrong, no error (bank) | The bank runs on, but its totals or names differ from the undamaged copies on the same tic |
+| SQLite reported it (bank) | The bank stopped with an error from SQLite |
+
+</details>
 
 ## What it found in Doom
 
 The maps were made on virtax 0.1.29, the newest version at the time. Version 0.1.30 came out on January 1, and `gate` passes on it too (`results/doom-gate-0.1.30.json`). The machine has 32,768 pages of memory. In two seconds of play it used 2,376 of them, so the map took 2,376 copies: 15 minutes on one free GitHub runner with 4 processors.
+
+![The wall: 2,376 small screens of Doom, each coloured by what became of that copy. 1,141 show no change, 97 glitched, 541 lost the game, 380 lost Linux, and 217 stopped.](results/wall.png)
 
 | Outcome | Copies |
 |---|---|
@@ -42,9 +93,14 @@ How often wrecking one page killed the game, Linux or the machine within those t
 
 Wrecked one at a time, 6 in 10 of the pages of Linux's code in use changed nothing on screen. Every page of Doom's code in use was fatal.
 
+<details>
+<summary><b>Does it repeat, and limits</b></summary>
+
 **Does it repeat?** In each map, 100 pages were wrecked a second time. The same outcome came back 95 and 98 times, and the same frames 99 and 98 times. In a trial of 60 pages the frames matched only 51 times. A later trial matched 60 of 60, and its cause is not known. The output of those two trials was not kept.
 
 **Limits.** Two seconds is short: a copy that shows no change may still fail later. A page counts as in use if one of the undamaged copies touched it.
+
+</details>
 
 ## What it found in a bank
 
@@ -79,17 +135,29 @@ Of the 191, 168 had a changed name in them, such as `customer 117X1`. In 22 the 
 
 The errors that are left come from SQLite's page cache and from the bank's own code and memory, which hold no checksum.
 
+<details>
+<summary><b>Tests of the change, and what it costs</b></summary>
+
 `tests/log_check.c` tests the change without virtax. It changes one bit of the log and reads everything again, 3,000 times. SQLite gave wrong data with no error 2,397 times, and with the change never. In 200 checkpoints, SQLite wrote the damage into the database file or read it back wrong 155 times with no error, and with the change never. Busy, healthy databases raised no error. `infra/build.sh test` prints these counts, here and on GitHub.
 
 SQLite's own tests of its log, pager, crashes and corruption [run on both](.github/workflows/sqlite.yml): 103 files, about 217,000 tests. All pass without the change. With it, one differs: `wal6-4.4.2` wipes the log and expects "database disk image is malformed", and gets "disk I/O error". This is not SQLite's whole test suite.
 
 **What it costs.** Reading 4,000 rows from the log with almost nothing cached took 496 microseconds instead of 414 on a GitHub runner, and one small transaction 8.4 instead of 6.8. Damage to the checksum itself is now reported too, though the data is right. SQLite's makers may have good reasons for not checking here. The change has not been sent to them.
 
+</details>
+
+<details>
+<summary><b>Does it repeat, and limits</b></summary>
+
 **Does it repeat?** In each of the four maps, 100 places were hit a second time. The outcome was the same all 400 times, and the frames 399 times.
 
 **Limits.** Almost all of the bank's data was in the log, because it had just been written, so these numbers are high for that reason. Only two pages of the main file were in use, so these maps say nothing about how safe that file is. The damage here is deliberate. How often memory goes wrong by itself was not measured, and memory with error correction repairs many such faults. SQLite's documentation offers a [checksum extension](https://sqlite.org/cksumvfs.html), which was not tested.
 
+</details>
+
 ## What it found in virtax
+
+![The same damage on both sides. virtax 0.1.30 gives the machine 500 wrong blocks and no error. With the change, none are wrong and all 500 are repaired.](clips/disk.webp)
 
 virtax writes each disk as a log. Every write gets a checksum, and the data is kept twice: on the server that runs the machine, and in the storage pool. The checksums are read when a log is read back after a stop. An ordinary read of a disk does not look at them. A machine's saved memory is different: virtax checks that whenever it comes from the pool.
 
@@ -114,7 +182,12 @@ The table is one trial (`results/disk-trial-4-*`). Three more with earlier versi
 - **The patrol.** A machine reads the server's copy, so damage in the pool stays unseen until it is the only copy left. A background thread reads both copies of each disk in use, one segment of at most 64 MiB every 10 seconds. What the pool has wrong is written to it again from the server's copy. It checks the blocks that hold the checksums as well: where the pool's is damaged, the data it speaks for is written again with a new one.
 - **The cleaner.** virtax moves old data to free space, and would have given damaged data a new, valid checksum there. That path checks first.
 
-**What it costs.** Medians of 8 rounds, timed inside a machine and past its cache. The two versions were built from the same source in the same way, and took turns on one server with the same disk and files (`runner/disk_cost.py`).
+**What it costs.** A small read takes one microsecond more, and a small write 11. Reading a large file from end to end is where it shows, at 2.9 GB a second instead of 3.8.
+
+<details>
+<summary><b>All the costs</b></summary>
+
+Medians of 8 rounds, timed inside a machine and past its cache. The two versions were built from the same source in the same way, and took turns on one server with the same disk and files (`runner/disk_cost.py`).
 
 | | virtax 0.1.30 | With the change |
 |---|---|---|
@@ -127,9 +200,12 @@ The table is one trial (`results/disk-trial-4-*`). Three more with earlier versi
 | First read of the 512 MiB after the storage server was started | 0.156 s | 0.341 s |
 | First read of the 64 MiB after the start | 0.039 s | 0.054 s |
 
-A small read takes one microsecond more and a small write 11. Reading a large file from end to end is where it shows, at 2.9 GB a second instead of 3.8. The first read after a start checks each write whole, and takes about twice as long for the large file.
+The first read after a start checks each write whole, and takes about twice as long for the large file.
 
-**Limits.**
+</details>
+
+<details>
+<summary><b>Limits</b></summary>
 
 - Each trial ran on one server, with a pool in a file on the same server.
 - A piece of a disk that is still on its way from the pool is passed on unchecked, as before. So is a piece whose checksums lie in a part that is not on the server yet, or are damaged there while the pool cannot be reached. This matters for disks that were moved or made from a point, whose data comes over as it is needed.
@@ -141,29 +217,16 @@ A small read takes one microsecond more and a small write 11. Reading a large fi
 - virtax's documentation does not promise to find damage like this. Many disks and stores find most of it themselves before virtax would see it.
 - The change has not been sent to virtax's makers.
 
+</details>
+
+<details>
+<summary><b>virtax's own tests, and a leak they led to</b></summary>
+
 **virtax's own tests.** The change comes with 19 tests, and all of them pass. The eight that need nothing new from virtax were also run on 0.1.30 as released, and all eight fail there. The largest group of storage tests has 475 others that run, and some of them fail on GitHub's runners without the change too. In three full runs each, 0.1.30 failed 2, 3 and 2 of them, and with the change it was 1, 0 and 1. `results/virtax-tests.txt` names them. One test, `a_place_kept_for_a_put_and_found_again`, failed only with the change there, so it was run 600 times on each side: 153 failures as released, 116 with the change (`results/repeat-place-kept.txt`).
 
 **A leak it led to.** One of those tests, `a_region_written_over_and_over`, seemed to fail more often with an early version of this change. The cause was in virtax. When a segment of the log is no longer needed, its file on the server is deleted. A sync of that segment that was already on its way then made the file again, empty but at its full size, and nothing removed it after that. The change only made this more likely. Now a sync makes no file. The same test, 60 times on five runners: 20 failures on 0.1.30 as released, none with the change (`results/leak.txt`).
 
-## How it works
-
-1. One virtax machine boots with 128 MiB of memory and plays Freedoom's built-in demo. The game's clock is its frame counter, so every copy draws the same frame at the same tic.
-2. The runner captures a point of it, once.
-3. Undamaged copies run first. A restored machine's memory starts unmapped, so `/proc/self/pagemap` in its vmm lists the pages a copy used. Pages no copy used cannot change the outcome, so they are left out.
-4. For each page in use, the runner starts a machine from the point. A patched `virtax-vmm` claims a job and overwrites that page with noise while every processor is still held.
-5. The vmm then reads the game's screen through its own mapping of the machine's memory. The guest takes no part in this, so a machine whose kernel has died is still read.
-6. Each copy is compared with undamaged copies, frame by frame.
-7. Just before the capture, the game lists which page holds which part of it: a sprite, a wall, a piece of its code. Linux's own tables name the rest. A page can hold several things, and the name is the biggest one. The wall shows it next to the damage, and "What matters most" ranks the parts by how often wrecking one of their pages killed something.
-
-| Outcome | How it is decided |
-|---|---|
-| No change | Every frame matches the undamaged copies |
-| Glitched | A frame differs, and the game goes on |
-| Game died | The game ended or stopped drawing, and a second process in the guest still counts |
-| Linux died | That process stopped counting too |
-| Machine stopped | virtax says the machine no longer runs |
-| Wrong, no error (bank) | The bank runs on, but its totals or names differ from the undamaged copies on the same tic |
-| SQLite reported it (bank) | The bank stopped with an error from SQLite |
+</details>
 
 ## Run it
 
@@ -214,6 +277,7 @@ A program fits if undamaged copies of it draw the same thing on the same tic, so
 | `guest/` | `stage.c`: a screen, a clock and a watcher for any program. `doom.c` and `bank.c`: the two programs |
 | `runner/` | Starts copies, decides outcomes, packs recordings |
 | `web/` | The wall |
+| `clips/` | The moving pictures on this page |
 | `results/` | The second maps, what each run printed, and the test results behind the numbers above |
 | `infra/` | Builds everything and installs a one-server cluster |
 

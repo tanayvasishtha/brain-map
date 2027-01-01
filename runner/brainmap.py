@@ -114,7 +114,7 @@ def job(state: dict, block: int | None, touched: bool = False) -> dict:
 
 def many(state: dict, blocks: list[int | None], **options) -> list[dict]:
     results, lost = [], 0
-    with concurrent.futures.ThreadPoolExecutor(AT_ONCE) as pool:
+    with concurrent.futures.ThreadPoolExecutor(state.get("at_once", AT_ONCE)) as pool:
         waiting = [pool.submit(job, state, block, **options) for block in blocks]
         for done in concurrent.futures.as_completed(waiting):
             try:
@@ -286,6 +286,7 @@ def guard(state: dict, on: bool, touched: list[int] = (), rest_us: int = 0) -> N
 
 def guarded(state: dict, touched: list[int], chosen: list[int], out: pathlib.Path) -> dict:
     """Every page with the guard and without, from one capture. First whether the guard leaves undamaged copies alone."""
+    state = state | {"at_once": 3}  # each guard keeps a processor busy
     guard(state, True, touched)
     left = many(state, [None] * 40)
     alone = {
@@ -307,7 +308,8 @@ def guarded(state: dict, touched: list[int], chosen: list[int], out: pathlib.Pat
         owner, what = state["held"].get(str(block // state["places"]), ["", ""])
         found = [when for at, when in one["report"].mended if at // PAGE == block // state["places"]]
         elsewhere = len(one["report"].mended) - len(found)
-        rows.append({"block": block, "guard": bool(one["report"].guard), "owner": owner, "held": what, "without": other["outcome"], "with": one["outcome"], "after_us": found[0] if found else None, "elsewhere": elsewhere})
+        rows.append({"block": block, "guard": bool(one["report"].guard), "owner": owner, "held": what, "without": other["outcome"], "with": one["outcome"], "after_us": found[0] if found else None,
+                     "let_go": {None: "", True: "unsure", False: "written"}[one["report"].let_go.get(block // state["places"])], "heart": one["report"].last_heart_ms, "passes": (one["report"].guard + [0, 0])[1], "elsewhere": elsewhere})
         pair = f"{other['outcome']} > {one['outcome']}"
         moved[pair] = moved.get(pair, 0) + 1
     times = sorted(row["after_us"] for row in rows if row["after_us"] is not None)

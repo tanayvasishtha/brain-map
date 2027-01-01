@@ -89,6 +89,8 @@ pub fn log_writes(vm: &VmFd) -> anyhow::Result<()> {
 pub struct Told {
     /// Each page put right: its address, and when, since the guard started.
     pub mended: Vec<(u64, Duration)>,
+    /// The first pages let go of: their addresses, and whether that was because nobody can say who wrote them.
+    pub let_go: Vec<(u64, bool)>,
     /// Pages kept a copy of now.
     pub guarded: usize,
     /// Changes that a device or a pause may have made.
@@ -112,6 +114,15 @@ unsafe impl Send for Slot {}
 struct Moment {
     rings: Vec<(Ring, u16)>,
     pauses: u64,
+}
+
+/// What became of a page that was looked at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// It holds what its copy holds, now if not before.
+    Right,
+    Written,
+    Unsure,
 }
 
 /// Pages gone over in turn. `before` was taken before the last look at any of
@@ -201,7 +212,7 @@ fn prepare(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, others: impl Others + 'stati
         let mut looked = Instant::now();
         while !stop.load(Ordering::Relaxed) {
             if worker.others.pauses().is_none() {
-                std::thread::sleep(Duration::from_millis(2));
+                std::thread::sleep(Duration::from_micros(100));
                 continue;
             }
             worker.pass();
@@ -261,6 +272,11 @@ impl<O: Others> Worker<O> {
         &self.slots[after - 1]
     }
 
+    fn address(&self, page: usize) -> u64 {
+        let slot = self.slot(page);
+        slot.start + ((page - slot.first) * PAGE) as u64
+    }
+
     fn words(&self, page: usize) -> &[AtomicU64; WORDS] {
         let slot = self.slot(page);
         // SAFETY: the page lies in the slot's mapping, which `guest` keeps, and is read and written by whole aligned words that are atomic.
@@ -295,8 +311,7 @@ impl<O: Others> Worker<O> {
     /// Whether any descriptor lets a device write this page. Every entry of
     /// the tables is taken, those of ended requests too.
     fn given(&self, page: usize, rings: &[(Ring, u16)]) -> bool {
-        let slot = self.slot(page);
-        let start = slot.start + ((page - slot.first) * PAGE) as u64;
+        let start = self.address(page);
         let over = |at: u64, length: u64| at < start + PAGE as u64 && at.saturating_add(length) > start;
         let entries = |table: u64, count: u64| {
             (0..count).filter_map(move |index| {
@@ -344,35 +359,42 @@ impl<O: Others> Worker<O> {
             let page = round.pages[round.at];
             round.at = (round.at + 1) % round.pages.len();
             if let Some(copy) = self.copies[page].take() {
-                if self.same(page, &copy) || self.settle(page, &copy, round.before.as_ref()) {
-                    self.copies[page] = Some(copy);
-                } else {
-                    self.loose.push((page, None));
+                let verdict = match self.same(page, &copy) {
+                    true => Verdict::Right,
+                    false => self.settle(page, &copy, round.before.as_ref()),
+                };
+                match verdict {
+                    Verdict::Right => self.copies[page] = Some(copy),
+                    Verdict::Written | Verdict::Unsure => {
+                        self.loose.push((page, None));
+                        let mut told = lock(&self.told);
+                        told.unsure += u64::from(verdict == Verdict::Unsure);
+                        if told.let_go.len() < 4096 {
+                            told.let_go.push((self.address(page), verdict == Verdict::Unsure));
+                        }
+                    }
                 }
             }
         }
     }
 
-    /// Puts a page that changed right if it was damaged. False if it was, or
-    /// may have been, written.
-    fn settle(&self, page: usize, copy: &[u64; WORDS], before: Option<&Moment>) -> bool {
+    /// Finds out why a page changed, and puts it right if it was damaged.
+    fn settle(&self, page: usize, copy: &[u64; WORDS], before: Option<&Moment>) -> Verdict {
         // First what it holds, then who may have written that: a write that was seen is in the log by now.
         let found = self.read(page);
         std::sync::atomic::fence(Ordering::SeqCst);
         if self.wrote(page) {
-            return false;
+            return Verdict::Written;
         }
         let now = self.moment();
         let (Some(now), Some(before)) = (now, before) else {
-            lock(&self.told).unsure += 1;
-            return false;
+            return Verdict::Unsure;
         };
         if now != *before || self.given(page, &now.rings) || self.moment().as_ref() != Some(before) {
-            lock(&self.told).unsure += 1;
-            return false;
+            return Verdict::Unsure;
         }
         if found.iter().all(|word| *word == 0) {
-            return false;
+            return Verdict::Written;
         }
         let mut words = 0;
         for ((memory, wrong), right) in self.words(page).iter().zip(found.iter()).zip(copy) {
@@ -380,13 +402,12 @@ impl<O: Others> Worker<O> {
                 words += usize::from(memory.compare_exchange(*wrong, *right, Ordering::SeqCst, Ordering::Relaxed).is_ok());
             }
         }
-        let slot = self.slot(page);
-        let address = slot.start + ((page - slot.first) * PAGE) as u64;
         if words > 0 {
+            let address = self.address(page);
             tracing::warn!(address, words, "memory of the machine changed with nobody writing it, and was put right");
             lock(&self.told).mended.push((address, self.began.elapsed()));
         }
-        true
+        Verdict::Right
     }
 
     /// Takes up pages that were left alone since the last time, and clears

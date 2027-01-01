@@ -303,6 +303,9 @@ impl Watch {
             for (at, when) in told.mended.iter().take(1000) {
                 writeln!(text, "mended {at} {}", when.as_micros())?;
             }
+            for (at, unsure) in &told.let_go {
+                writeln!(text, "letgo {at} {}", u8::from(*unsure))?;
+            }
         }
         for (tic, sum) in hashes {
             writeln!(text, "frame {tic} {sum:016x}")?;

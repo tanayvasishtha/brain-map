@@ -1,7 +1,5 @@
 name: disk
-on:
-  push:
-    branches: [disk-trial]
+on: workflow_dispatch
 permissions:
   contents: read
 defaults:

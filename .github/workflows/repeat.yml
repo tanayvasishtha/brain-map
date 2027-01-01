@@ -22,7 +22,9 @@ jobs:
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - run: |
           cd virtax; cargo test --release -p virtax-storage --test engine --no-run
-          for i in $(seq 10); do
-            cargo test --release -p virtax-storage --test engine -- --exact power_loss::a_checkpoint_begun_before_another_syncs_failure_never_speaks_for_its_part --test-threads 1 > ../one.txt 2>&1 && echo "RESULT ok" || echo "RESULT failed"
+          # Together with their neighbours, as in a full run.
+          for i in $(seq 6); do
+            cargo test --release -p virtax-storage --test engine follow:: > ../one.txt 2>&1 || true
+            grep -aE '^test .*FAILED|^test result' ../one.txt | sed 's/^/RESULT /'
+            grep -a -A2 "^thread 'follow::a_short_pool" ../one.txt | cut -c1-700 || true
           done
-          cargo test --release -p virtax-storage --test engine damaged:: 2>&1 | grep -aE '^test ' || true

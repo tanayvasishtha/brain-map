@@ -6,6 +6,7 @@
                                        pages at four sizes of damage, and unused pages
   brainmap.py map    [COUNT]           damage every page the machine uses, once, or a sample
   brainmap.py again  PAGE              one page again, from the same instant
+  brainmap.py guard  [COUNT]           every page in use twice, with the guard and without it
 
 --damage BYTES wrecks less than a whole page, and --places N wrecks each page in N places,
 one copy for each.
@@ -271,9 +272,61 @@ def repeated(state: dict, results: list[dict], count: int) -> dict:
     }
 
 
+def guard(state: dict, on: bool, touched: list[int] = (), rest_us: int = 0) -> None:
+    """Turns the guard on or off for machines that start from now on."""
+    # Renamed into place: a vmm asks for the one while it starts, and reads the other.
+    for name, text in (("hot", " ".join(map(str, touched))), ("guard", str(rest_us))):
+        if on:
+            (ROOT / f".{name}").write_text(text)
+            (ROOT / f".{name}").rename(ROOT / name)
+        else:
+            (ROOT / name).unlink(missing_ok=True)
+    many(state, [None] * 2 * AT_ONCE)  # uses up the vmms that virtax made ahead
+
+
+def guarded(state: dict, touched: list[int], chosen: list[int], out: pathlib.Path) -> dict:
+    """Every page with the guard and without, from one capture. First whether the guard leaves undamaged copies alone."""
+    guard(state, True, touched)
+    left = many(state, [None] * 40)
+    alone = {
+        "ran": len(left),
+        "put_right": sum(len(one["report"].mended) for one in left),
+        "same": sum(one["outcome"] == classify.SAME for one in left),
+        "had_a_guard": sum(bool(one["report"].guard) for one in left),
+        "guarded": statistics.median(one["report"].guard[0] for one in left),
+        "passes_a_second": round(statistics.median(one["report"].guard[1] for one in left) * 1000 / RUN_MS),
+        "unsure": statistics.median(one["report"].guard[2] for one in left),
+    }
+    print(json.dumps({"undamaged": alone}), flush=True)
+    with_guard = {one["block"]: one for one in every(state, chosen)}
+    guard(state, False)
+    without = {one["block"]: one for one in every(state, chosen)}
+    rows, moved = [], {}
+    for block in sorted(with_guard.keys() & without.keys()):
+        one, other = with_guard[block], without[block]
+        owner, what = state["held"].get(str(block // state["places"]), ["", ""])
+        found = [when for at, when in one["report"].mended if at // PAGE == block // state["places"]]
+        elsewhere = len(one["report"].mended) - len(found)
+        rows.append({"block": block, "guard": bool(one["report"].guard), "owner": owner, "held": what, "without": other["outcome"], "with": one["outcome"], "after_us": found[0] if found else None, "elsewhere": elsewhere})
+        pair = f"{other['outcome']} > {one['outcome']}"
+        moved[pair] = moved.get(pair, 0) + 1
+    times = sorted(row["after_us"] for row in rows if row["after_us"] is not None)
+    parts: dict[str, dict[str, int]] = {}
+    for row in rows:
+        part = parts.setdefault(f"{row['owner']}: {row['held'].split(':')[0]}", {"pages": 0, "hurt": 0, "hurt_with_guard": 0})
+        part["pages"] += 1
+        part["hurt"] += row["without"] != classify.SAME
+        part["hurt_with_guard"] += row["with"] != classify.SAME
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "guard.json").write_text(json.dumps({"undamaged": alone, "pages": rows}, separators=(",", ":")))
+    return {"without": summary(list(without.values())), "with": summary(list(with_guard.values())), "moved": moved,
+            "put_right": len(times), "after_us": {"median": times[len(times) // 2], "99th": times[len(times) * 99 // 100], "last": times[-1]} if times else {},
+            "put_right_elsewhere": sum(row["elsewhere"] for row in rows), "parts": dict(sorted(parts.items(), key=lambda part: -part[1]["hurt"])[:30])}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("what", choices=["start", "gate", "map", "again"])
+    parser.add_argument("what", choices=["start", "gate", "map", "again", "guard"])
     parser.add_argument("rest", nargs="*")
     parser.add_argument("--damage", type=int, default=PAGE)
     parser.add_argument("--places", type=int, default=1)
@@ -288,6 +341,8 @@ def main() -> None:
         parser.error("the places must divide a page evenly, and the damage must fit in one")
     state = json.loads(given.state.read_text()) | {"damage": given.damage, "places": given.places}
     began = time.monotonic()
+    for name in ("guard", "hot"):
+        (ROOT / name).unlink(missing_ok=True)
     agreed, frames, touched, same = controls(state, 20 if given.what == "gate" else 5)
     state |= {"control": agreed, "right": classify.answers(frames)}
     known = {"controls_identical": same, "tics_agreed": len(agreed), "pages_used": len(touched), "pages": MEMORY // PAGE}
@@ -301,6 +356,9 @@ def main() -> None:
         chosen = [int(page) for page in given.rest]
     elif given.rest:
         chosen = sorted(random.Random(3).sample(chosen, int(given.rest[0])))
+    if given.what == "guard":
+        print(json.dumps(known | {"guard": guarded(state, touched, chosen, given.out)}, indent=2))
+        return
     results = every(state, chosen)
     print(json.dumps(known | {
         "outcomes": summary(results), "by_owner": by_owner(state, results), "ran": len(results), "asked": len(chosen), "damage": given.damage, "places": given.places,

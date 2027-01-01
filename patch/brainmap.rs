@@ -10,9 +10,11 @@ use std::fs;
 use std::io::Write;
 use std::os::unix::fs::{FileExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use anyhow::Context;
+use super::guard::Told;
 use vm_memory::{Bytes, GuestAddress, GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion};
 
 const ROOT: &str = "/run/brainmap";
@@ -182,13 +184,15 @@ pub struct Watch {
     machine: String,
     root: PathBuf,
     first: u64,
+    /// What the guard did, where there is one.
+    told: Option<Arc<Mutex<Told>>>,
 }
 
 /// Claims a job and does its damage. Called with every processor still held.
-pub fn before_first_instruction(guest: &GuestMemoryMmap, machine: &str) -> Option<Watch> {
+pub fn before_first_instruction(guest: &GuestMemoryMmap, machine: &str, told: Option<Arc<Mutex<Told>>>) -> Option<Watch> {
     let root = Path::new(ROOT);
     match begin(guest, machine, root) {
-        Ok(watch) => watch,
+        Ok(watch) => watch.map(|watch| Watch { told, ..watch }),
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "brain map: the job is not done");
             None
@@ -213,6 +217,7 @@ fn begin(guest: &GuestMemoryMmap, machine: &str, root: &Path) -> anyhow::Result<
         machine: machine.into(),
         root: root.into(),
         first,
+        told: None,
     }))
 }
 
@@ -292,6 +297,13 @@ impl Watch {
         writeln!(text, "code {}", word(8).cast_signed())?;
         let hex: String = message.iter().map(|byte| format!("{byte:02x}")).collect();
         writeln!(text, "message {hex}")?;
+        if let Some(told) = &self.told {
+            let told = told.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            writeln!(text, "guard {} {} {}", told.guarded, told.passes, told.unsure)?;
+            for (at, when) in told.mended.iter().take(1000) {
+                writeln!(text, "mended {at} {}", when.as_micros())?;
+            }
+        }
         for (tic, sum) in hashes {
             writeln!(text, "frame {tic} {sum:016x}")?;
         }

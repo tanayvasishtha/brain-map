@@ -577,7 +577,7 @@ index 0000000..7e0a231
 +    }
 +}
 diff --git a/worker/storage/src/engine/store.rs b/worker/storage/src/engine/store.rs
-index 15d4811..90921cb 100644
+index 15d4811..45530f8 100644
 --- a/worker/storage/src/engine/store.rs
 +++ b/worker/storage/src/engine/store.rs
 @@ -119,6 +119,8 @@ pub enum StoreError {
@@ -601,7 +601,45 @@ index 15d4811..90921cb 100644
      fn has(&self, chunk: u64) -> bool {
          let have = self.have.read().unwrap_or_else(PoisonError::into_inner);
          have.get((chunk / 64) as usize)
-@@ -2112,7 +2119,7 @@ impl LayerStore {
+@@ -1649,12 +1656,36 @@ impl LayerStore {
+         Ok(())
+     }
+ 
++    /// The part of the log's segment `ordinal`, if it is there: it is never made.
++    fn part(&self, ordinal: u32) -> Result<Option<Arc<File>>, StoreError> {
++        let files = self.files.read().map_err(|_| StoreError::Stopped)?;
++        if let Some(file) = files.get(&ordinal) {
++            return Ok(Some(Arc::clone(file)));
++        }
++        drop(files);
++        let path = self.dir.join(ordinal.to_string());
++        match OpenOptions::new().read(true).write(true).open(&path) {
++            Ok(file) => Ok(Some(Arc::new(file))),
++            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
++            Err(error) => Err(io(format!("opening {}", path.display()))(error)),
++        }
++    }
++
+     pub fn sync(&self, ordinal: u32) -> Result<(), StoreError> {
++        // One given back since it was found unsynced has nothing to sync, and
++        // would be made again here, never to be removed.
++        let Some(part) = self.part(ordinal)? else {
++            self.new_parts
++                .lock()
++                .map_err(|_| StoreError::Stopped)?
++                .remove(&ordinal);
++            return Ok(());
++        };
+         crate::durable::sync_begins(&self.dir.join(ordinal.to_string()));
+         crate::durable::copy_waits(&self.dir.join(ordinal.to_string()));
+         let synced = match crate::durable::sync_fails(&self.dir.join(ordinal.to_string())) {
+             true => Err(io::Error::other("the disk failed to write the copy out")),
+-            false => self.file(ordinal)?.sync_data(),
++            false => part.sync_data(),
+         };
+         if let Err(error) = synced {
+             self.sync_failed.store(true, Ordering::Release);
+@@ -2112,7 +2143,7 @@ impl LayerStore {
      }
  
      /// Reads `into` from the pool's place of the log at `at`, kept nowhere.
@@ -1673,10 +1711,10 @@ index 0000000..f0a47f5
 +}
 diff --git a/worker/storage/tests/engine/patrol.rs b/worker/storage/tests/engine/patrol.rs
 new file mode 100644
-index 0000000..ba7c4a7
+index 0000000..d2bdf70
 --- /dev/null
 +++ b/worker/storage/tests/engine/patrol.rs
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,148 @@
 +//! Damage in the pool's copy, found before the worker's copy is lost.
 +
 +use super::damaged::{
@@ -1809,8 +1847,7 @@ index 0000000..ba7c4a7
 +        .write(true)
 +        .open(path)
 +        .expect("a part");
-+    std::os::unix::fs::FileExt::write_all_at(&file, &wrong, old)
-+        .expect("the damage");
++    std::os::unix::fs::FileExt::write_all_at(&file, &wrong, old).expect("the damage");
 +    model.check(&disk);
 +}
 +

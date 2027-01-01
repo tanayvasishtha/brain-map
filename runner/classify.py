@@ -104,7 +104,9 @@ def money(kind: str, report: Report, given: dict[int, tuple[int, ...]], right: d
     first = next((tic for tic in sorted(given) if tic in right and given[tic] != right[tic]), None)
     if kind == PICTURE and first is not None:
         return WRONG, first
-    if kind == GAME and report.game_over == 1 and cause(report)[1].startswith("SQLite: "):
+    # What its integrity check finds takes two lines, and only the first says who speaks.
+    told = cause(report)[1] and any(line.startswith("SQLite: ") for line in report.message.splitlines())
+    if kind == GAME and report.game_over == 1 and told:
         return NOTICED, first
     return kind, first
 

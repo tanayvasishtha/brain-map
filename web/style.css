@@ -88,7 +88,7 @@ dd { font-weight: 600; max-width: 21em; white-space: nowrap; overflow: hidden; t
 .looks button[aria-pressed="true"], .looks button.held { background: var(--ink); color: #fff; box-shadow: none; }
 
 @media (min-width: 1281px) {
-  #overview { display: grid; grid-template: "title which legend legend legend" auto "intro intro intro matters break" auto / auto auto 1fr auto auto; gap: 0.6rem 1.25rem; padding: 1rem 0; }
+  #overview { display: grid; grid-template: "title title legend legend legend" auto "which intro intro matters break" auto / auto auto 1fr auto auto; gap: 0.6rem 1.25rem; padding: 1rem 0; }
   #title { grid-area: title; display: flex; align-items: baseline; gap: 0.9rem; }
   #which { grid-area: which; }
   #intro { grid-area: intro; max-width: 40em; }
@@ -119,6 +119,10 @@ dd { font-weight: 600; max-width: 21em; white-space: nowrap; overflow: hidden; t
   dd { max-width: none; white-space: normal; }
   #intro { flex-basis: 100%; }
   #legend button { padding: 0.35rem 0.5rem; column-gap: 0.35rem; }
+  #which { margin-left: auto; }
+  #which a { padding: 0 0.45rem; font-size: 0.875rem; }
+  #overview { column-gap: 0.5rem; }
+  #intro { font-size: 0.9375rem; line-height: 1.35; }
   #legend span { white-space: normal; }
   #legend { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; flex: 1 0 100%; margin-inline: -0.5rem; }
   #matters { width: 100%; }

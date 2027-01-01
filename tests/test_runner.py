@@ -71,10 +71,12 @@ class Bank(unittest.TestCase):
         right = {1: (9, 8), 2: (9, 8)}
         quiet = classify.Report()
         said = classify.Report(game_over=1, code=1, message="SQLite: database disk image is malformed")
+        check = classify.Report(game_over=1, code=1, message="SQLite: *** in database main ***\nTree 2 page 36 cell 4: Rowid 92 out of order")
         crashed = classify.Report(game_over=1, signal=11)
         self.assertEqual(classify.money("picture", quiet, {1: (9, 8), 2: (7, 8)}, right), ("wrong", 2))
         self.assertEqual(classify.money("picture", quiet, {1: (9, 8)}, right), ("picture", None))
         self.assertEqual(classify.money("game", said, {1: (7, 8)}, right), ("noticed", 1))
+        self.assertEqual(classify.money("game", check, {}, right), ("noticed", None))
         self.assertEqual(classify.money("game", crashed, {}, right), ("game", None))
 
     def test_a_changed_name_is_readable_whatever_is_in_it(self):

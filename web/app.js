@@ -25,8 +25,11 @@ const BANK = {
   linux: DOOM.linux,
   machine: DOOM.machine,
 };
-// Two programs have been through this. The page shows one, and the address says which.
-const bank = new URLSearchParams(location.search).has("bank");
+// Two programs have been through this, and the bank a second time on an SQLite that checks
+// what it reads from its log. The page shows one of the three, and the address says which.
+const asked = new URLSearchParams(location.search);
+const fixed = asked.has("fixed");
+const bank = fixed || asked.has("bank");
 const OUTCOMES = bank ? BANK : DOOM;
 // These show in their own colours when close: what they drew is the point.
 const LOOKED_AT = ["picture", "wrong"];
@@ -559,7 +562,7 @@ function parts() {
 function legend() {
   const buttons = Object.entries(OUTCOMES).flatMap(([kind, { label, mark }]) => {
     const count = page.blocks.filter((row) => row.outcome === kind).length;
-    if (!count) return [];
+    if (!count && kind !== "wrong") return []; // that there are none is worth saying
     const button = document.createElement("button");
     button.style.setProperty("--mark", mark);
     button.setAttribute("aria-pressed", "false");
@@ -579,7 +582,9 @@ function legend() {
 
 // ---- the start
 
+let lost = false; // a file never came, and the page has said so
 function shown(map, frames) {
+  if (lost) return;
   if (!map || !frames || ready) return;
   // One frame is here: the wall stands still on it until the rest has arrived.
   [page, control] = [map, frames];
@@ -588,7 +593,7 @@ function shown(map, frames) {
   $("intro").textContent = page.sample
     ? `Preview from a plain Linux process, not virtax. ${count} runs of one game, each with ${page.damage} bytes of its memory wrecked.`
     : bank
-      ? `${count} copies of one computer running a bank on SQLite. In each, ${page.damage === 1 ? "one byte" : `${page.damage.toLocaleString("en")} bytes`} of memory ${page.damage === 1 ? "is" : "are"} wrecked, each time in a different place.`
+      ? `${count} copies of one computer running a bank on SQLite${fixed ? " that checks what it reads from its log" : ""}. In each, ${page.damage === 1 ? "one byte" : `${page.damage.toLocaleString("en")} bytes`} of memory ${page.damage === 1 ? "is" : "are"} wrecked, each time in a different place.`
       : `${count} copies of one running computer, taken at the same instant. In each, a different 4 KiB page of its memory is wrecked.`;
   legend();
   Object.assign(view, whole());
@@ -615,10 +620,20 @@ async function load(from) {
   return true;
 }
 
+// A file can get lost on the way: once more, and then it is time to say so.
+const twice = (from) => load(from).catch(() => new Promise((done) => setTimeout(done, 600)).then(() => load(from)));
+
 async function start() {
   // The real map if there is one, and the preview if not.
-  document.querySelector(bank ? "#which a:last-child" : "#which a").setAttribute("aria-current", "page");
-  if (!(await load(bank ? "bank" : "data")) && (bank || !(await load("preview"))))
+  document.querySelector(`#which a:nth-child(${fixed ? 3 : bank ? 2 : 1})`).setAttribute("aria-current", "page");
+  let found;
+  try {
+    found = (await twice(fixed ? "fixed" : bank ? "bank" : "data")) || (!bank && (await twice("preview")));
+  } catch {
+    lost = true;
+    return void ($("intro").textContent = "The wall did not load. Reload the page to try again.");
+  }
+  if (!found)
     return void ($("intro").textContent = "There is no map here yet. Run runner/brainmap.py map to make one.");
   parts();
   $("break").disabled = false;

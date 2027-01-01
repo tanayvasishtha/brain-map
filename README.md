@@ -4,6 +4,8 @@ Brain Map copies one running computer thousands of times, wrecks a different pag
 
 The computer plays Doom. Then the same thing is done to a bank running on SQLite, one byte at a time. In 191 of 9,332 copies the bank's data went wrong while SQLite's own check said "ok".
 
+The wall showed where those errors hide, and the cause was in SQLite's source. With a [change of about 40 lines](patch/sqlite-check-log-reads.patch), the same experiment leaves 4 silent errors instead of 191.
+
 It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
 
 ## What it found in Doom
@@ -42,26 +44,44 @@ Wrecked one at a time, 6 in 10 of the pages of Linux's code in use changed nothi
 
 The second program keeps 12,000 accounts in SQLite, $12,000,000 in all. About 35 times a second it moves some money, runs `PRAGMA integrity_check`, and adds everything up. It stops at the first error SQLite reports. Here the damage is one byte, in four places in every page used, with a copy for each place.
 
-| Outcome | Map on the wall | Second map |
-|---|---|---|
-| No change | 8,805 | 8,876 |
-| **Wrong, and SQLite said ok** | **191** | **189** |
-| Bank crashed | 144 | 140 |
-| Linux died | 82 | 76 |
-| SQLite reported an error | 79 | 75 |
-| Machine stopped | 30 | 21 |
-| Screen damaged, data right | 1 | 3 |
-| Copies | 9,332 | 9,380 |
+| Outcome | SQLite 3.50.4 | Second map | With the change | Second map |
+|---|---|---|---|---|
+| No change | 8,805 | 8,876 | 9,046 | 8,927 |
+| **Wrong, and SQLite said ok** | **191** | **189** | **4** | **5** |
+| SQLite reported an error | 145 | 148 | 350 | 347 |
+| Bank crashed | 78 | 67 | 66 | 65 |
+| Linux died | 82 | 76 | 76 | 83 |
+| Machine stopped | 30 | 21 | 15 | 23 |
+| Screen damaged, data right | 1 | 3 | 3 | 2 |
+| Copies | 9,332 | 9,380 | 9,560 | 9,452 |
+
+Each column is a capture of its own, so the pages in use differ a little. The first and third are on the wall.
 
 Of the 191, 168 had a changed name in them, such as `customer 117X1`. In 22 the total was wrong: one byte created $25,344, and another lost $27,648. In one, the total was right and the money was in the wrong accounts.
 
-**Where it happens.** 187 of the 191 were hit in the database's write-ahead log. One byte there made the data silently wrong in 14% of 1,360 places in both maps. SQLite reported it in 5% of them on the wall, and in 5% in the second map.
+**Where it happens.** 187 of the 191 were hit in the database's write-ahead log.
 
-**Why nobody is told.** SQLite stores a checksum with every page in that log. It checks them when it recovers a log after a crash. An ordinary read, `sqlite3WalReadFrame` in 3.50.4, takes the page from the log and does not look at the checksum. `integrity_check` looks for a broken structure and broken rules, and a different name or balance breaks neither.
+**Why nobody is told.** SQLite stores a checksum with every page in that log. It checks them when it recovers a log after a crash. An ordinary read, `sqlite3WalReadFrame`, takes the page from the log and does not look at the checksum. Neither does a checkpoint, which copies pages from the log into the database file. `integrity_check` looks for a broken structure and broken rules, and a different name or balance breaks neither.
 
-**Does it repeat?** In each map, 100 places were hit a second time. The outcome was the same all 200 times, and the frames 199 times.
+**The change.** [`patch/sqlite-check-log-reads.patch`](patch/sqlite-check-log-reads.patch) checks the page in both places. The checksum runs on from one page of the log to the next, so the value to start from is in the header of the page before. What one byte in the log did, before and after:
 
-**Limits.** Almost all of the bank's data was in the log, because it had just been written. Only two pages of the main file were in use, so these maps say nothing about how safe that file is. The damage here is deliberate. How often memory goes wrong by itself was not measured, and memory with error correction repairs many such faults. SQLite's documentation offers a [checksum extension](https://sqlite.org/cksumvfs.html), which was not tested.
+| Hits on the log | SQLite 3.50.4 | Second map | With the change | Second map |
+|---|---|---|---|---|
+| Wrong, and SQLite said ok | 187 | 186 | 0 | 0 |
+| SQLite reported an error | 96 | 110 | 293 | 297 |
+| No change | 1,077 | 1,064 | 1,223 | 1,227 |
+
+The errors that are left come from SQLite's page cache and from the bank's own code and memory, which hold no checksum.
+
+`tests/log_check.c` tests the change without virtax. It changes one bit of the log and reads everything again, 3,000 times. SQLite gave wrong data with no error 2,397 times, and with the change never. In 200 checkpoints, SQLite wrote the damage into the database file or read it back wrong 155 times with no error, and with the change never. Busy, healthy databases raised no error.
+
+SQLite's own tests of its log, pager, crashes and corruption [run on both](.github/workflows/sqlite.yml): 103 files, about 217,000 tests. All pass without the change. With it, one differs: `wal6-4.4.2` wipes the log and expects "database disk image is malformed", and gets "disk I/O error". This is not SQLite's whole test suite.
+
+**What it costs.** Reading 4,000 rows from the log with almost nothing cached took 792 microseconds instead of 694, on one laptop. Damage to the checksum itself is now reported too, though the data is right. SQLite's makers may have good reasons for not checking here. The change has not been sent to them.
+
+**Does it repeat?** In each of the four maps, 100 places were hit a second time. The outcome was the same all 400 times, and the frames 399 times.
+
+**Limits.** Almost all of the bank's data was in the log, because it had just been written, so these numbers are high for that reason. Only two pages of the main file were in use, so these maps say nothing about how safe that file is. The damage here is deliberate. How often memory goes wrong by itself was not measured, and memory with error correction repairs many such faults. SQLite's documentation offers a [checksum extension](https://sqlite.org/cksumvfs.html), which was not tested.
 
 ## How it works
 
@@ -97,7 +117,7 @@ python3 runner/brainmap.py map
 python3 -m http.server -d web 8391
 ```
 
-Then open `http://localhost:8391`. Both maps from this page are in the repository, so the last line works on any computer. For the bank, start with `build/guest-bank` and no second file, and add `--damage 1 --places 4 --out web/bank` to `map`.
+Then open `http://localhost:8391`. The maps on the wall are in the repository, so the last line works on any computer. For the bank, start with `build/guest-bank` or `build/guest-bank-checked` and no second file, and add `--damage 1 --places 4 --out web/bank` to `map`.
 
 `gate` runs 20 undamaged copies, tries four sizes of damage on a sample of pages, and checks 100 unused pages. `map` runs every page in use. The same steps run on a GitHub-hosted runner in [`.github/workflows/map.yml`](.github/workflows/map.yml).
 
@@ -122,7 +142,7 @@ A program fits if undamaged copies of it draw the same thing on the same tic, so
 
 | Path | What it is |
 |---|---|
-| `patch/` | The change to `virtax-vmm`: one module and one hook |
+| `patch/` | The change to `virtax-vmm`: one module and one hook. The change to SQLite |
 | `guest/` | `stage.c`: a screen, a clock and a watcher for any program. `doom.c` and `bank.c`: the two programs |
 | `runner/` | Starts copies, decides outcomes, packs recordings |
 | `web/` | The wall |
@@ -134,4 +154,4 @@ Game corruptors have scrambled console memory for fun for years, and fault injec
 
 ## Licences
 
-`guest/doom.c` links [doomgeneric](https://github.com/ozkl/doomgeneric) and is GPL-2.0. `guest/bank.c` links SQLite and uses the font8x8 font, both in the public domain. `patch/` changes virtax and falls under virtax's own licence. The rest is MIT. Freedoom and Familjen Grotesk (OFL) keep their own licences.
+`guest/doom.c` links [doomgeneric](https://github.com/ozkl/doomgeneric) and is GPL-2.0. `guest/bank.c` links SQLite and uses the font8x8 font, both in the public domain, and so is the change to SQLite. `patch/` changes virtax and falls under virtax's own licence. The rest is MIT. Freedoom and Familjen Grotesk (OFL) keep their own licences.

@@ -123,7 +123,7 @@ function frame(now) {
 }
 
 async function start() {
-  const get = () => fetch("disk.json").then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.status))));
+  const get = () => fetch("disk.json", { signal: AbortSignal.timeout(8000) }).then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.status))));
   let found;
   try {
     found = await get().catch(() => new Promise((done) => setTimeout(done, 600)).then(get));
@@ -135,7 +135,9 @@ async function start() {
     { name: "virtax 0.1.29", steps: steps(found.stock) },
     { name: "With the change", steps: steps(found.changed) },
   ];
-  await document.fonts.ready;
+  // A font that is slow to come must not hold the page back.
+  await Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, 1500))]);
+  document.fonts.ready.then(() => requestAnimationFrame(frame));
   $("break").disabled = false;
   $("break").addEventListener("click", () => show((step + 1) % STORY.length));
   new ResizeObserver(() => requestAnimationFrame(frame)).observe(canvas);

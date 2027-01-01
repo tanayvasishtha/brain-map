@@ -8,7 +8,7 @@ Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every 
 
 | | What was damaged | What happened | With the change |
 |---|---|---|---|
-| [Doom](#what-it-found-in-doom) | One page in each of 2,376 copies | Every page of Doom's code was fatal. 6 in 10 of Linux's changed nothing on screen | |
+| [Doom](#what-it-found-in-doom) | One page in each of 2,376 copies | Every page of Doom's code was fatal. 6 in 10 of Linux's changed nothing on screen | None made. This one is the map |
 | [A bank on SQLite](#what-it-found-in-a-bank) | One byte in each of 9,332 copies | **191** banks wrong, and SQLite said "ok" | **4**, with [about 40 lines](patch/sqlite-check-log-reads.patch) |
 | [virtax's disks](#what-it-found-in-virtax) | One bit in a block, in one copy or both | **850** of 2,000 blocks read wrong, no error | **0** wrong, and 100 errors where both copies were bad, with [about 1,200 lines](patch/virtax-check-disk-reads.patch) |
 
@@ -24,17 +24,6 @@ Open `http://localhost:8391`, and click any screen on the wall to play it. To ma
 Made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
 
 ## How it works
-
-```mermaid
-flowchart LR
-    A["One virtax machine<br>plays Doom"] --> B["virtax captures<br>a point of it, once"]
-    B --> C["Undamaged copies show<br>which pages are used"]
-    B --> D["One new copy<br>for each page used"]
-    C --> D
-    D --> E["Patched virtax-vmm<br>wrecks the page while<br>every processor is held"]
-    E --> F["The vmm reads the screen<br>through its own mapping"]
-    F --> G["Compared frame by frame<br>with undamaged copies"]
-```
 
 ![A recorded run: the list of virtax machines as 60 damaged copies start, run and go, 6 at a time.](clips/live.webp)
 

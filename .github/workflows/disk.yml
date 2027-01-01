@@ -50,15 +50,15 @@ jobs:
         run: |
           source .virtax/env
           pid=$(pgrep -f 'virtax-worker storage' | head -1); export STORAGE_UNIT=$(ps -o unit= -p $pid | xargs)
-          try() { sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" STORAGE_UNIT="$STORAGE_UNIT" python3 runner/disk.py; }
-          echo "== virtax 0.1.29, $STORAGE_UNIT"; try
+          try() { sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" STORAGE_UNIT="$STORAGE_UNIT" TRIAL=$1 python3 runner/disk.py; }
+          echo "== virtax 0.1.29, $STORAGE_UNIT"; try 1
           worker=$(sudo readlink -f /proc/$(pgrep -f 'virtax-worker storage' | head -1)/exe)
           sudo systemctl cat "$STORAGE_UNIT" | grep ExecStart
           sudo cp virtax/target/release/virtax-worker /usr/local/bin/virtax-storage-checked
           sudo mkdir -p /run/systemd/system/$STORAGE_UNIT.d
           sudo systemctl cat "$STORAGE_UNIT" | grep '^ExecStart=' | tail -1 | sed "s#^ExecStart=[^ ]*#ExecStart=\nExecStart=/usr/local/bin/virtax-storage-checked#; 1i [Service]" | sudo tee /run/systemd/system/$STORAGE_UNIT.d/checked.conf
           sudo systemctl daemon-reload && sudo systemctl restart "$STORAGE_UNIT" && sleep 15
-          echo "== with the change"; try
+          echo "== with the change"; try 2
       - name: What the storage server said
         if: always()
         run: sudo journalctl -u 'virtax*' --no-pager | grep -E 'checksum|ERROR' | awk '{k=$0; sub(/.*Z +/,"",k); print substr(k,1,300)}' | tail -n 25

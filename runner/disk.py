@@ -20,12 +20,13 @@ BLOCKS = 2000
 HIT = 500
 STORE = Path("/var/lib/virtax/storage")
 POOL = Path("/var/lib/virtax/pool.img")
-MARK = b"BRAINMAP"
+RUN = os.environ["TRIAL"]  # each trial has its own blocks and names
+MARK = f"BRAIN{RUN:>3}".encode()
 UNIT = os.environ["STORAGE_UNIT"]
 
 
 def block(number: int) -> bytes:
-    return MARK + number.to_bytes(8, "little") + random.Random(number).randbytes(BLOCK - 16)
+    return MARK + number.to_bytes(8, "little") + random.Random(f"{RUN} {number}").randbytes(BLOCK - 16)
 
 
 def places(path: Path) -> dict[int, list[int]]:
@@ -83,10 +84,10 @@ def say(what: str, value: object) -> None:
 
 
 def main() -> None:
-    boot = cluster.vx_json("disk", "from-image", cluster.IMAGE, "--name", "trial")["id"]
-    data = cluster.vx_json("disk", "create", "1G", "--name", "known")["id"]
+    boot = cluster.vx_json("disk", "from-image", cluster.IMAGE, "--name", f"trial-{RUN}")["id"]
+    data = cluster.vx_json("disk", "create", "1G", "--name", f"known-{RUN}")["id"]
     cluster.vx("disk", "wait", boot), cluster.vx("disk", "wait", data)
-    machine = cluster.vx_json("machine", "create", boot, "--name", "trial", "--memory", "256M", "--block", f"data={data}:/data", "--wait", "--", "sleep", "1000000")["id"]
+    machine = cluster.vx_json("machine", "create", boot, "--name", f"trial-{RUN}", "--memory", "256M", "--block", f"data={data}:/data", "--wait", "--", "sleep", "1000000")["id"]
     say("mounted", cluster.inside(machine, "mount | grep /data"))
     cluster.put(machine, "/data/known", b"".join(block(number) for number in range(BLOCKS)))
     say("before any damage", read(machine, set()))
@@ -115,13 +116,13 @@ def main() -> None:
     say("read", read(machine, first))
     say("whole after the read", whole())
 
-    point = cluster.vx_json("machine", "capture", machine, "--name", "trial")["id"]
+    point = cluster.vx_json("machine", "capture", machine, "--name", f"trial-{RUN}")["id"]
     cluster.vx("point", "wait", point)
     disks = {disk["name"]: disk["disk"] for disk in cluster.vx_json("point", "get", point)["disks"]}
-    own = {name: cluster.vx_json("disk", "copy", disk, "--name", f"again-{name}")["id"] for name, disk in disks.items()}
+    own = {name: cluster.vx_json("disk", "copy", disk, "--name", f"again-{RUN}-{name}")["id"] for name, disk in disks.items()}
     for disk in own.values():
         cluster.vx("disk", "wait", disk)
-    other = cluster.vx_json("machine", "create", own["boot"], "--point", point, "--name", "again", "--block", f"data={own['data']}:/data")["id"]
+    other = cluster.vx_json("machine", "create", own["boot"], "--point", point, "--name", f"again-{RUN}", "--block", f"data={own['data']}:/data")["id"]
     time.sleep(5)
     say("read by a new machine from the point", read(other, first))
 

@@ -217,6 +217,10 @@ A program fits if undamaged copies of it draw the same thing on the same tic, so
 | `results/` | The second maps, what each run printed, and the test results behind the numbers above |
 | `infra/` | Builds everything and installs a one-server cluster |
 
+## What is new
+
+Written during the hackathon: the patch that wrecks a copy's memory and films it from the host, the change to virtax's disk reads with its 19 tests, the change to SQLite, the two guests, the runner, the experiments and the page.
+
 ## What is not new
 
 Game corruptors have scrambled console memory for fun for years, and fault injection is an old research field. What this adds is doing it to a whole running computer, from one captured instant, once per page.

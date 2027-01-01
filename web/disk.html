@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d0f22">
+<title>Brain Map: virtax's own disk</title>
+<meta name="description" content="2,000 blocks on a virtax disk, damaged on the server, and what the machine was given when it read them.">
+<meta name="twitter:creator" content="@TanayVasishtha">
+<link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="disk.json" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css">
+
+<canvas id="wall" role="img" aria-labelledby="intro" style="cursor: default; touch-action: auto"></canvas>
+
+<footer>
+  <section id="overview" class="disk">
+    <div id="title">
+      <h1>Brain Map</h1>
+      <a href="https://x.com/TanayVasishtha" target="_blank" rel="noopener">@TanayVasishtha</a>
+    </div>
+    <nav id="which" aria-label="What is damaged">
+      <a href="./">Doom</a>
+      <a href="./?bank">Bank</a>
+      <a href="./?fixed">Bank, fixed</a>
+      <a href="disk.html" aria-current="page">Disk</a>
+    </nav>
+    <p id="intro" aria-live="polite">Loading the blocks</p>
+    <div id="legend" aria-label="What the colours mean">
+      <p><i style="--mark: #5d648f"></i>Right</p>
+      <p><i style="--mark: #ff7a1a"></i>Damaged</p>
+      <p><i style="--mark: #43c59e"></i>Repaired</p>
+      <p><i style="--mark: #ffc83d"></i>Refused, with an error</p>
+    </div>
+    <button id="break" class="primary" disabled>Damage 500 blocks</button>
+  </section>
+</footer>
+<script type="module" src="disk.js"></script>
+</html>

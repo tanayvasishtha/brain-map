@@ -15,6 +15,9 @@ fail() { echo "up: $*" >&2; exit 1; }
 sudo -n true || fail "needs sudo without a password"
 printf '6.17\n%s\n' "$(uname -r)" | sort -VC || fail "kernel $(uname -r) is older than 6.17"
 
+# The steps below stop every vmm on this server: only right while none of them runs a machine.
+if pgrep -x 'virtax-(worker|vmm)' > /dev/null; then fail "virtax already runs here: this is for a server without it"; fi
+
 mkdir -p "$dir/bin"
 cd "$dir"
 card=$(ip -j route get 1.1.1.1 | jq -r '.[0].dev')
@@ -23,7 +26,7 @@ address=$(ip -j route get 1.1.1.1 | jq -r '.[0].prefsrc')
 # The installer reaches every node over SSH, this one included.
 mkdir -p -m 700 ~/.ssh
 [ -f ~/.ssh/id_ed25519 ] || ssh-keygen -q -t ed25519 -N '' -f ~/.ssh/id_ed25519
-cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
+grep -qxFf ~/.ssh/id_ed25519.pub ~/.ssh/authorized_keys 2>/dev/null || cat ~/.ssh/id_ed25519.pub >> ~/.ssh/authorized_keys
 chmod 600 ~/.ssh/authorized_keys
 sudo systemctl start ssh
 ssh-keyscan -H "$address" >> ~/.ssh/known_hosts 2>/dev/null

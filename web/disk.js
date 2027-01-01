@@ -18,42 +18,53 @@ function odd(block) {
 }
 
 /** What each block is at each step, for one side. */
-function steps({ hits, reads }) {
-  const [first, second, both] = [hits.first, hits.second, hits.both].map((list) => new Set(list));
-  const total = reads.before.length;
-  const all = (of) => Array.from({ length: total }, (_, block) => of(block));
-  const given = (read, hit) => all((block) => (read[block] === "w" ? "wrong" : read[block] === "e" ? "refused" : hit(block) ? "mended" : "right"));
-  const one = given(reads.damaged, (block) => first.has(block));
-  const two = given(reads.restarted, (block) => first.has(block) || second.has(block));
+function steps({ hits, reads, pool }) {
+  const [first, second, pooled, both] = [hits.first, hits.second, hits.pool, hits.both].map((list) => new Set(list));
+  const all = (of) => Array.from({ length: reads.before.length }, (_, block) => of(block));
+  const hurt = (before, hit) => all((block) => (hit.has(block) ? "wrong" : before[block]));
+  const given = (read, ...hits) => all((block) => (read[block] === "w" ? "wrong" : read[block] === "e" ? "refused" : hits.some((hit) => hit.has(block)) ? "mended" : "right"));
+  const one = given(reads.damaged, first);
+  const two = given(reads.restarted, first, second);
+  const hidden = hurt(two, pooled);
+  const three = given(reads.patrolled, first, second, pooled);
   return [
     all(() => "right"),
-    all((block) => (first.has(block) ? "wrong" : "right")),
+    hurt(all(() => "right"), first),
     one,
-    all((block) => (second.has(block) ? "wrong" : one[block])),
+    hurt(one, second),
     two,
-    all((block) => (both.has(block) ? "wrong" : two[block])),
-    given(reads.both, (block) => first.has(block) || second.has(block)),
+    hidden,
+    all((block) => (pooled.has(block) && pool[block] === "r" ? "mended" : hidden[block])),
+    hurt(three, pooled),
+    three,
+    hurt(three, both),
+    given(reads.both, first, second, pooled),
   ];
 }
 
+// What the button does next, what just happened, and whether the squares are what the machine read.
 const STORY = [
   ["Damage 500 blocks", () => `One virtax disk holds ${many(sides[0].steps[0].length)} known blocks. The server keeps them, and the pool keeps a second copy.`],
   ["Let the machine read", () => "One bit is flipped in each of 500 blocks, in the server's copy. The pool's copy is still good."],
-  ["Restart, damage 500 more", () => "virtax keeps a checksum with each write, and its reads do not check it. With the change they do, and the good copy comes from the pool."],
+  ["Restart, damage 500 more", () => "virtax keeps a checksum with each write, and its reads do not check it. With the change they do, and the good copy comes from the pool.", true],
   ["Let the machine read", () => "The storage server was started again, and a bit is flipped in 500 other blocks."],
-  ["Damage both copies of 100", () => "What was written before the restart is checked as well."],
-  ["Let the machine read", () => "Now 100 blocks are damaged on the server and in the pool. No good copy is left."],
-  ["Start again", () => "With no good copy, the machine gets an error and not the wrong data."],
+  ["Damage 250 in the pool", () => "What was written before the restart is checked as well.", true],
+  ["Wait for the patrol", () => "Now the damage is in the pool's copy only. No machine reads that copy, so nobody would know."],
+  ["Damage the server's copy", () => `The change reads the pool in the background. After ${wait()} it had found all 250 and written them there again.`],
+  ["Let the machine read", () => "Later the server's copy of the same 250 blocks goes bad too."],
+  ["Damage both copies of 100", () => "Stock virtax has no good copy left of them. With the change there is one, because the patrol was there first.", true],
+  ["Let the machine read", () => "Last, 100 blocks are damaged in both places at the same moment. No good copy is left."],
+  ["Start again", () => "With no good copy, the machine gets an error and not the wrong data.", true],
 ];
 
-const read = (at) => at > 0 && at % 2 === 0;
+const wait = () => (sides[1].seconds < 90 ? `${sides[1].seconds} seconds` : `${Math.round(sides[1].seconds / 60)} minutes`);
+
 function verdict(side) {
   const now = side.steps[step];
   const count = (kind) => now.filter((state) => state === kind).length;
   if (step === 0) return "All right";
-  if (!read(step)) return `${many(count("wrong"))} damaged`;
-  const wrong = count("wrong");
-  const refused = count("refused");
+  const [wrong, refused] = [count("wrong"), count("refused")];
+  if (!STORY[step][2]) return wrong ? `${many(wrong)} damaged` : "All right again";
   if (!refused && count("mended")) return `${many(wrong)} wrong, ${many(count("mended"))} repaired`;
   return `${many(wrong)} wrong, ${many(refused)} ${refused === 1 ? "error" : "errors"}`;
 }
@@ -132,8 +143,8 @@ async function start() {
     return;
   }
   sides = [
-    { name: "virtax 0.1.29", steps: steps(found.stock) },
-    { name: "With the change", steps: steps(found.changed) },
+    { name: "virtax 0.1.30", steps: steps(found.stock) },
+    { name: "With the change", steps: steps(found.changed), seconds: found.changed.seconds },
   ];
   // A font that is slow to come must not hold the page back.
   await Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, 1500))]);

@@ -77,7 +77,10 @@ def job(state: dict, block: int | None, touched: bool = False) -> dict:
             time.sleep(0.02)
             if time.monotonic() - asked_phase > 3:
                 asked_phase = time.monotonic()
-                if cluster.phase(machine) in ("stopped", "failed") or time.monotonic() - began > 60:
+                gone = cluster.phase(machine) in ("stopped", "failed")
+                if not gone and time.monotonic() - began > 60:
+                    raise TimeoutError(f"{machine} runs and was not watched")  # says nothing about the damage
+                if gone:
                     # Its vmm is gone, and the watch with it. The claim still says which block did it.
                     name = claimed.read_text().split()[0]
                     return {"block": block_of(name), "outcome": classify.MACHINE, "wrong": None, "report": classify.Report(job=name),

@@ -2,12 +2,14 @@
 
 Writes known blocks to a disk from inside a machine, changes one bit in some of them in the
 storage server's own files, and compares what the machine then reads. Needs TRIAL, a number of its own for each run on one
-cluster, and STORAGE_UNIT, the systemd unit of the storage server. OUT is a file for what became
+cluster, and STORAGE_UNIT, the systemd unit of the storage server. PATROL is how long damage in
+the pool alone is given to be found. OUT is a file for what became
 of every block: r right, w wrong, e refused with an error.
 """
 from __future__ import annotations
 
 import collections
+import itertools
 import json
 import os
 import random
@@ -20,11 +22,13 @@ import cluster
 BLOCK = 4096
 BLOCKS = 2000
 HIT = 500
+FEW = 100
 STORE = Path("/var/lib/virtax/storage")
 POOL = Path("/var/lib/virtax/pool.img")
 RUN = os.environ["TRIAL"]  # each trial has its own blocks and names
 MARK = f"BRAIN{RUN:>3}".encode()
 UNIT = os.environ["STORAGE_UNIT"]
+PATROL = float(os.environ.get("PATROL", 30))  # the most seconds to wait for the pool to be put right
 
 
 def block(number: int) -> bytes:
@@ -92,6 +96,16 @@ def say(what: str, value: object) -> None:
     print(json.dumps({what: value}), flush=True)
 
 
+def here() -> dict[Path, dict[int, list[int]]]:
+    """The storage server's own files with known blocks in them, and where."""
+    return {path: where for path in STORE.rglob("*") if path.is_file() and (where := places(path))}
+
+
+def restart() -> None:
+    subprocess.run(["systemctl", "restart", UNIT], check=True)
+    time.sleep(15)
+
+
 def main() -> None:
     boot = cluster.vx_json("disk", "from-image", cluster.IMAGE, "--name", f"trial-{RUN}")["id"]
     data = cluster.vx_json("disk", "create", "1G", "--name", f"known-{RUN}")["id"]
@@ -102,28 +116,38 @@ def main() -> None:
     say("before any damage", read(machine, set()))
     time.sleep(20)  # for the push to the pool
 
-    found = {path: where for path in STORE.rglob("*") if path.is_file() and (where := places(path))}
-    say("files with known blocks", {str(path): len(where) for path, where in found.items()})
-    pooled = places(POOL)
-    say("in the pool", len(pooled))
-
     chance = random.Random(1)
-    numbers = chance.sample(range(BLOCKS), BLOCKS)
-    first, second, both = set(numbers[:HIT]), set(numbers[HIT : 2 * HIT]), set(numbers[2 * HIT : 2 * HIT + 100])
+    numbers = iter(chance.sample(range(BLOCKS), BLOCKS))
+    first, second, pooled, both = (set(itertools.islice(numbers, size)) for size in (HIT, HIT, HIT // 2, FEW))
 
-    def damage(where: dict[Path, dict[int, list[int]]], hit: set[int]) -> None:
-        for path, blocks in where.items():
+    def whole() -> dict[str, int]:
+        return {"server": len(set().union(*here().values())), "pool": len(places(POOL))}
+
+    def damage(files: dict[Path, dict[int, list[int]]], hit: set[int]) -> None:
+        for path, blocks in files.items():
             for number in hit & blocks.keys():
                 for at in blocks[number]:
                     flip(path, at, chance)
 
-    def whole() -> dict[str, int]:
-        return {"worker": len(set().union(*(places(path) for path in found))), "pool": len(places(POOL))}
-
-    damage(found, first)
-    say("whole after damage to the worker's copy", whole())
+    say("whole before any damage", whole())
+    damage(here(), first)
     say("read", read(machine, first))
     say("whole after the read", whole())
+
+    restart()
+    damage(here(), second)
+    say("read after a restart and more damage", read(machine, first | second))
+    say("whole after the read", whole())
+
+    # Damage in the pool alone is not seen by any read. Then, later, the server's copy goes too.
+    damage({POOL: places(POOL)}, pooled)
+    began = time.monotonic()
+    while time.monotonic() - began < PATROL and len(places(POOL)) < BLOCKS:
+        time.sleep(10)
+    seconds, kept = round(time.monotonic() - began), places(POOL)
+    say("whole some minutes after damage to the pool's copy", {**whole(), "seconds": seconds})
+    damage(here(), pooled)
+    say("read after the server's copy was damaged too", read(machine, first | second | pooled))
 
     point = cluster.vx_json("machine", "capture", machine, "--name", f"trial-{RUN}")["id"]
     cluster.vx("point", "wait", point)
@@ -133,31 +157,17 @@ def main() -> None:
         cluster.vx("disk", "wait", disk)
     other = cluster.vx_json("machine", "create", own["boot"], "--point", point, "--name", f"again-{RUN}", "--block", f"data={own['data']}:/data")["id"]
     time.sleep(5)
-    say("read by a new machine from the point", read(other, first))
+    say("read by a new machine from the point", read(other, first | second | pooled))
 
-    subprocess.run(["systemctl", "restart", UNIT], check=True)
-    time.sleep(15)
-    damage(found, second)
-    say("read after a restart and more damage", read(machine, first | second))
-    say("whole after the read", whole())
-
-    damage(found, both)
-    damage({POOL: pooled}, both)
-    say("read with both copies damaged", read(machine, first | second | both))
-
-    cluster.inside(machine, "dd if=/dev/urandom of=/data/speed bs=1M count=256 && sync")
-    for what, command in {"256 MiB in order": "dd if=/data/speed of=/dev/null bs=1M", "one block at a time": "i=0; while [ $i -lt 2000 ]; do dd if=/data/speed of=/dev/null bs=4k count=1 skip=$((i * 31 % 65536)) 2>/dev/null; i=$((i+1)); done"}.items():
-        took = []
-        for _ in range(7):
-            cluster.inside(machine, "echo 3 > /proc/sys/vm/drop_caches")
-            began = time.monotonic()
-            cluster.inside(machine, command)
-            took.append(round(time.monotonic() - began, 3))
-        say(f"seconds to read {what}", sorted(took))
+    damage(here(), both)
+    damage({POOL: places(POOL)}, both)
+    say("read with both copies damaged at once", read(machine, first | second | pooled | both))
     if out := os.environ.get("OUT"):
-        names = ["before", "damaged", "copied", "restarted", "both"]
-        hits = {"first": sorted(first), "second": sorted(second), "both": sorted(both)}
-        Path(out).write_text(json.dumps({"hits": hits, "reads": dict(zip(names, reads, strict=True))}))
+        names = ["before", "damaged", "restarted", "patrolled", "copied", "both"]
+        hits = {"first": sorted(first), "second": sorted(second), "pool": sorted(pooled), "both": sorted(both)}
+        Path(out).write_text(json.dumps({"hits": hits, "reads": dict(zip(names, reads, strict=True)),
+            # Whether the pool had each block whole before the server's copy of it was damaged.
+            "pool": "".join("r" if number in kept else "w" for number in range(BLOCKS)), "seconds": seconds}))
 
 
 main()

@@ -13,7 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         which: [plain, checked]
-    name: virtax's own tests (${{ matrix.which }})
+        round: [1, 2, 3]
+    name: virtax's own tests (${{ matrix.which }}, ${{ matrix.round }})
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -22,14 +23,25 @@ jobs:
       - run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
       - if: matrix.which == 'checked'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
-      - name: Test
+      - name: The tests that come with the change
         run: |
-          cd virtax; cargo test --release -p virtax-storage --no-fail-fast > ../tests.txt 2>&1 || true
-          grep -aE '^test result|^test .*(FAILED|failed)|^error|panicked at|Running ' ../tests.txt | cut -c1-300 | sort | uniq -c
-          grep -a '^test result' ../tests.txt | wc -l
+          cd virtax
+          [ ${{ matrix.which }} = checked ] || git apply --include='worker/storage/tests/*' ../patch/virtax-check-disk-reads.patch
+          cargo test --release -p virtax-storage --test engine damaged:: 2>&1 | tee ../own.txt | grep -aE '^test |panicked|^error' || true
+          grep -q '^test result' ../own.txt || { tail -n 60 ../own.txt; exit 1; }
+      - name: All tests
+        run: |
+          cd virtax; cargo test --release -p virtax-storage --no-fail-fast -- --skip damaged:: > ../tests.txt 2>&1 || true
+          grep -aE '^test result' ../tests.txt | cut -c1-120
+      - name: Each test that failed, alone
+        run: |
+          cd virtax; sed -n '/^failures:$/,$p' ../tests.txt | grep -aoE '^    [a-z_0-9:]+$' | sort -u > ../failed.txt
+          while read -r name; do
+            cargo test --release -p virtax-storage --test engine -- --exact "$name" --test-threads 1 < /dev/null > ../one.txt 2>&1 && echo "alone ok: $name" || { echo "alone FAILED: $name"; grep -a -A4 'panicked at' ../one.txt | cut -c1-300; }
+          done < ../failed.txt | tee -a ../tests.txt
       - uses: actions/upload-artifact@v4
         with:
-          name: tests ${{ matrix.which }}
+          name: tests ${{ matrix.which }} ${{ matrix.round }}
           path: tests.txt
   build:
     runs-on: ubuntu-26.04

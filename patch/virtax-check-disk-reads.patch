@@ -4,7 +4,7 @@
  use super::place::{PoolPlace, Stream, flush_all};
  use super::shared::Shared;
  use super::store::{LayerStore, StoreError};
-+use super::sums::Sums;
++use super::sums::{Missing, Sums};
  
  /// How long the log a follower has not read is kept after it last said how
  /// far it read: a move tells it every round, so a move called off or ended
@@ -43,35 +43,41 @@
                      layer.pushed_where_failed(),
                  )?;
 +                // Or the copy would get a checksum that says it is right.
-+                layer.checked(place + done * 512, &mut data[offset..])?;
++                layer.checked(place + done * 512, &mut data[offset..], Missing::Read)?;
              }
              moving.push(Moving {
                  sector: run.sector + done,
-@@ -4956,6 +4968,8 @@
+@@ -4956,6 +4968,7 @@
          match layer.store.give_back(ordinal) {
              Ok(place) => {
                  layer.given_back().insert(ordinal);
-+                let from = u64::from(ordinal) * shared.segment;
-+                layer.sums.forget(from, from + shared.segment);
++                layer.sums.forget(ordinal, shared.segment);
                  given.push(ordinal);
                  segments.extend(place.map(|place| ((place.name, place.at), ordinal)));
              }
-@@ -5032,6 +5046,8 @@
+@@ -5032,6 +5045,7 @@
          match layer.store.give_back(ordinal) {
              Ok(place) => {
                  layer.given_back().insert(ordinal);
-+                let from = u64::from(ordinal) * shared.segment;
-+                layer.sums.forget(from, from + shared.segment);
++                layer.sums.forget(ordinal, shared.segment);
                  segments.extend(place.map(|place| ((place.name, place.at), ordinal)));
              }
              Err(error) => {
 --- a/worker/storage/src/engine/disk.rs
 +++ b/worker/storage/src/engine/disk.rs
-@@ -377,6 +377,7 @@
+@@ -8,6 +8,7 @@
+ use super::extents::{Piece, Place};
+ use super::layer::{AppendError, Layer, Write};
+ use super::store::{Came, StoreError};
++use super::sums::Missing;
+ use super::{DiskError, SECTOR};
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -377,6 +378,7 @@
                              &mut |_, _| {},
                          )?,
                      }
-+                    layer.checked(place, &mut into[offset..offset + len])?;
++                    layer.checked(place, &mut into[offset..offset + len], Missing::Leave)?;
                  }
                  Step::Zero { offset, len } => into[offset..offset + len].fill(0),
              }
@@ -119,7 +125,7 @@
              .ok_or(StoreError::NoSegment(at))?;
 --- /dev/null
 +++ b/worker/storage/src/engine/sums.rs
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,282 @@
 +//! Checks what is read of a layer's log against the checksums its batches
 +//! were written with.
 +//!
@@ -128,8 +134,12 @@
 +//! its blocks, so that a later read checks only the blocks it takes. A block
 +//! that does not match is read from the pool, and if that copy matches, this
 +//! worker's copy is written again from it. If neither matches, the read fails.
++//!
++//! A read asks nothing more of the pool than it did: what is still on its way
++//! from there is checked by the reads that find it here. The cleaner checks
++//! all it moves, wherever it lies.
 +
-+use std::collections::{BTreeMap, BTreeSet};
++use std::collections::BTreeMap;
 +use std::sync::{Arc, Mutex, PoisonError, RwLock};
 +
 +use super::format::{BLOCK, BLOCK_U64, Descriptor, EntryKind, data_crc};
@@ -154,8 +164,31 @@
 +pub struct Sums {
 +    /// By where the run's data starts in the log.
 +    runs: RwLock<BTreeMap<u64, Run>>,
-+    /// The segments whose descriptors were read.
-+    walked: Mutex<BTreeSet<u32>>,
++    /// How far the descriptors of each segment were read.
++    walked: Mutex<BTreeMap<u32, Walked>>,
++}
++
++struct Walked {
++    /// Where the next descriptor is.
++    next: u64,
++    /// The batch before it.
++    before: Option<u64>,
++}
++
++/// What to do about bytes of the log that are not in this worker's copy.
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub enum Missing {
++    /// Leave them for a later read to check.
++    Leave,
++    /// Read them from the pool, to check them now.
++    Read,
++}
++
++enum Found {
++    Run(u64, u64, Arc<[u32]>),
++    /// The run, up to where it ends, is not all here.
++    NotHere(u64),
++    Nothing,
 +}
 +
 +fn of_blocks(data: &[u8]) -> Arc<[u32]> {
@@ -180,13 +213,20 @@
 +        runs.insert(at, Run { len, sum });
 +    }
 +
-+    /// The log's bytes from `from` to `to` are given back.
-+    pub fn forget(&self, from: u64, to: u64) {
++    /// Segment `ordinal`, of `segment` bytes, is given back.
++    pub fn forget(&self, ordinal: u32, segment: u64) {
++        let from = u64::from(ordinal) * segment;
 +        let mut runs = self.runs.write().unwrap_or_else(PoisonError::into_inner);
-+        let gone: Vec<u64> = runs.range(from..to).map(|(at, _)| *at).collect();
++        let gone: Vec<u64> = runs
++            .range(from..from + segment)
++            .map(|(at, _)| *at)
++            .collect();
 +        for at in gone {
 +            runs.remove(&at);
 +        }
++        drop(runs);
++        let mut walked = self.walked.lock().unwrap_or_else(PoisonError::into_inner);
++        walked.remove(&ordinal);
 +    }
 +
 +    fn at(&self, at: u64) -> Option<(u64, Run)> {
@@ -199,13 +239,25 @@
 +impl Layer {
 +    /// Checks `data`, just read from `place` of the log, and puts right what
 +    /// of it this worker's copy has wrong and the pool has right.
-+    pub fn checked(&self, place: u64, data: &mut [u8]) -> Result<(), StoreError> {
++    pub fn checked(
++        &self,
++        place: u64,
++        data: &mut [u8],
++        missing: Missing,
++    ) -> Result<(), StoreError> {
 +        let end = place + data.len() as u64;
 +        let mut at = place;
 +        while at < end {
-+            let Some((start, len, sums)) = self.run_at(at)? else {
-+                tracing::warn!(layer = %self.name, at, "a read of the log has no checksum to be checked against");
-+                return Ok(());
++            let (start, len, sums) = match self.run_at(at, missing)? {
++                Found::Run(start, len, sums) => (start, len, sums),
++                Found::NotHere(run_end) => {
++                    at = run_end;
++                    continue;
++                }
++                Found::Nothing => {
++                    tracing::warn!(layer = %self.name, at, "a read of the log has no checksum to be checked against");
++                    return Ok(());
++                }
 +            };
 +            let run_end = start + len;
 +            let mut block = start + (at - start) / BLOCK_U64 * BLOCK_U64;
@@ -215,8 +267,11 @@
 +                let (from, to) = (block.max(place), block_end.min(end));
 +                let asked = (from - place) as usize..(to - place) as usize;
 +                // A read of part of a block is checked by reading all of it.
-+                let whole = (from, to) == (block, block_end);
-+                if !whole || data_crc(&data[asked.clone()]) != sum {
++                let right = match (from, to) == (block, block_end) {
++                    true => data_crc(&data[asked.clone()]) == sum,
++                    false => missing == Missing::Leave && !self.store.is_here(block),
++                };
++                if !right {
 +                    let right = self.right(block, (block_end - block) as usize, sum)?;
 +                    data[asked]
 +                        .copy_from_slice(&right[(from - block) as usize..(to - block) as usize]);
@@ -232,9 +287,8 @@
 +    /// which are then written over this worker's.
 +    fn right(&self, at: u64, len: usize, sum: u32) -> Result<Vec<u8>, StoreError> {
 +        let mut data = vec![0; len];
-+        let pushed = self.pushed_where_failed();
 +        self.store
-+            .read_counted(at, &mut data, pushed, &mut |_, _| {})?;
++            .read_through(at, &mut data, self.pushed_where_failed())?;
 +        if data_crc(&data) == sum {
 +            return Ok(data);
 +        }
@@ -243,7 +297,7 @@
 +            tracing::error!(layer = %self.name, at, len, "data of the log does not match its checksum, here or in the pool: the read fails");
 +            return Err(StoreError::Damaged(at));
 +        }
-+        if self.store.is_here(at) {
++        if self.store.is_here(at) && self.store.is_here(at + len as u64 - 1) {
 +            self.store.write_local(at, &data)?;
 +            tracing::warn!(layer = %self.name, at, len, "data of this worker's copy did not match its checksum and was written again from the pool");
 +        }
@@ -251,23 +305,28 @@
 +    }
 +
 +    /// The run of data that holds `at`, and the checksum of each of its blocks.
-+    fn run_at(&self, at: u64) -> Result<Option<(u64, u64, Arc<[u32]>)>, StoreError> {
++    fn run_at(&self, at: u64, missing: Missing) -> Result<Found, StoreError> {
 +        let found = match self.sums.at(at) {
 +            Some(found) => Some(found),
 +            None => {
-+                self.walk(self.store.ordinal(at));
++                if !self.walk_to(at, missing) {
++                    return Ok(Found::NotHere(u64::MAX));
++                }
 +                self.sums.at(at)
 +            }
 +        };
 +        let Some((start, run)) = found else {
-+            return Ok(None);
++            return Ok(Found::Nothing);
 +        };
 +        let crc = match run.sum {
-+            Sum::Blocks(blocks) => return Ok(Some((start, run.len, blocks))),
++            Sum::Blocks(blocks) => return Ok(Found::Run(start, run.len, blocks)),
 +            Sum::Run(crc) => crc,
 +        };
++        let here = self.store.is_here(start) && self.store.is_here(start + run.len - 1);
++        if missing == Missing::Leave && !here {
++            return Ok(Found::NotHere(start + run.len));
++        }
 +        let blocks = of_blocks(&self.right(start, run.len as usize, crc)?);
-+        let sum = Sum::Blocks(Arc::clone(&blocks));
 +        let mut runs = self
 +            .sums
 +            .runs
@@ -276,41 +335,46 @@
 +        if let Some(kept) = runs.get_mut(&start)
 +            && kept.len == run.len
 +        {
-+            kept.sum = sum;
++            kept.sum = Sum::Blocks(Arc::clone(&blocks));
 +        }
-+        Ok(Some((start, run.len, blocks)))
++        Ok(Found::Run(start, run.len, blocks))
 +    }
 +
-+    /// Reads the descriptors of a segment of the log, for the checksums of
-+    /// what was written before this storage server opened the layer.
-+    fn walk(&self, ordinal: u32) {
++    /// Reads the descriptors of `at`'s segment up to the batch that holds
++    /// `at`, for the checksums of what was written before this storage server
++    /// opened the layer. Answers whether all it needed was there to be read.
++    fn walk_to(&self, at: u64, missing: Missing) -> bool {
++        let segment = self.store.segment_size();
++        let ordinal = self.store.ordinal(at);
++        let first = u64::from(ordinal) * segment;
 +        let mut walked = self
 +            .sums
 +            .walked
 +            .lock()
 +            .unwrap_or_else(PoisonError::into_inner);
-+        if !walked.insert(ordinal) {
-+            return;
-+        }
-+        let segment = self.store.segment_size();
-+        let end = (u64::from(ordinal) + 1) * segment;
-+        let mut at = u64::from(ordinal) * segment + BLOCK_U64;
-+        let mut before = None;
-+        while at + BLOCK_U64 <= end {
-+            let Some(descriptor) = self.descriptor(at) else {
-+                break;
++        let walked = walked.entry(ordinal).or_insert(Walked {
++            next: first + BLOCK_U64,
++            before: None,
++        });
++        while walked.next < at {
++            if missing == Missing::Leave && !self.store.is_here(walked.next) {
++                return false;
++            }
++            let Some(descriptor) = self.descriptor(walked.next) else {
++                return true;
 +            };
-+            if before.is_some_and(|before| descriptor.seq != before + 1)
-+                || at + descriptor.bytes() > end
-+            {
-+                break;
++            let follows = walked
++                .before
++                .is_none_or(|before| descriptor.seq == before + 1);
++            if !follows || walked.next + descriptor.bytes() > first + segment {
++                return true;
 +            }
 +            let mut runs = self
 +                .sums
 +                .runs
 +                .write()
 +                .unwrap_or_else(PoisonError::into_inner);
-+            let mut data = at + BLOCK_U64;
++            let mut data = walked.next + BLOCK_U64;
 +            for entry in &descriptor.entries {
 +                if let EntryKind::Data { crc } = entry.kind {
 +                    let len = u64::from(entry.sectors) * 512;
@@ -320,11 +384,14 @@
 +                }
 +            }
 +            drop(runs);
-+            before = Some(descriptor.seq);
-+            at += descriptor.bytes();
++            walked.before = Some(descriptor.seq);
++            walked.next += descriptor.bytes();
 +        }
++        true
 +    }
 +
++    /// The descriptor at `at`, which lies before data that is read: one that
++    /// is not good here is damaged, and the pool has another copy.
 +    fn descriptor(&self, at: u64) -> Option<Descriptor> {
 +        let mut block = vec![0; BLOCK];
 +        let good = |block: &[u8]| {
@@ -340,4 +407,158 @@
 +            good(&block)
 +        })
 +    }
++}
+--- a/worker/storage/tests/engine.rs
++++ b/worker/storage/tests/engine.rs
+@@ -5302,6 +5302,9 @@
+ 
+ #[path = "engine/pin.rs"]
+ mod pin;
++
++#[path = "engine/damaged.rs"]
++mod damaged;
+ 
+ #[path = "engine/follow.rs"]
+ mod follow;
+--- /dev/null
++++ b/worker/storage/tests/engine/damaged.rs
+@@ -0,0 +1,139 @@
++//! Data of a log that was damaged on a worker's disk, or in the pool.
++
++use super::*;
++use std::os::unix::fs::FileExt;
++
++const SIZE: u64 = 16 * MIB;
++const BLOCK: usize = 4096;
++
++/// Volume `v` on worker-0, written and all of it in the pool.
++fn written(place: &Place) -> (Arc<Engine>, Model) {
++    place.record.put("v", SIZE, &[], Some("v-0"), None);
++    let engine = place.worker("worker-0");
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    let mut model = Model::new(SIZE);
++    for index in 0..40u64 {
++        let data = pattern(900 + index, 3 * BLOCK);
++        model.write(&disk, index * 5 * BLOCK as u64, &data);
++    }
++    disk.flush().expect("a flush");
++    settle(&engine);
++    (engine, model)
++}
++
++/// The block at `at` of the volume, as the log holds it.
++fn block(model: &Model, at: u64) -> &[u8] {
++    &model.bytes[at as usize..][..BLOCK]
++}
++
++fn find(bytes: &[u8], block: &[u8]) -> Option<u64> {
++    let at = bytes.chunks_exact(BLOCK).position(|found| found == block)?;
++    Some((at * BLOCK) as u64)
++}
++
++/// The part of worker-0's copy that holds `block`, and where in it.
++fn on_worker(place: &Place, block: &[u8]) -> Option<(std::path::PathBuf, u64)> {
++    let dir = place.dir.path().join("worker-0/layers/v-0");
++    std::fs::read_dir(dir)
++        .expect("the layer's copy")
++        .map(|entry| entry.expect("a part").path())
++        .filter(|path| {
++            let name = path.file_name().and_then(|name| name.to_str());
++            name.is_some_and(|name| name.parse::<u32>().is_ok())
++        })
++        .find_map(|path| {
++            let at = find(&std::fs::read(&path).ok()?, block)?;
++            Some((path, at))
++        })
++}
++
++/// One bit of `block` turned in worker-0's copy.
++fn damage_on_worker(place: &Place, block: &[u8]) {
++    let (path, at) = on_worker(place, block).expect("the block in the worker's copy");
++    let file = std::fs::OpenOptions::new()
++        .write(true)
++        .open(path)
++        .expect("a part");
++    file.write_all_at(&[block[700] ^ 4], at + 700)
++        .expect("the damage");
++}
++
++#[test]
++fn a_block_damaged_on_the_worker_reads_as_written_and_is_put_right() {
++    let place = Place::small();
++    let (engine, model) = written(&place);
++    for at in [0, 5 * BLOCK as u64, 77 * BLOCK as u64] {
++        damage_on_worker(&place, block(&model, at));
++        assert!(on_worker(&place, block(&model, at)).is_none());
++    }
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    model.check(&disk);
++    for at in [0, 5 * BLOCK as u64, 77 * BLOCK as u64] {
++        assert!(
++            on_worker(&place, block(&model, at)).is_some(),
++            "the worker's copy was not written again"
++        );
++    }
++}
++
++#[test]
++fn a_block_damaged_before_the_storage_server_started_reads_as_written() {
++    let place = Place::small();
++    let (engine, model) = written(&place);
++    let _ = engine.stop();
++    drop(engine);
++    place
++        .record
++        .put("v", SIZE, &[], Some("v-0"), Some("worker-0"));
++    let engine = place.worker("worker-0");
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    damage_on_worker(&place, block(&model, 25 * BLOCK as u64));
++    // Part of a block first: it is checked by all of the block.
++    let mut part = vec![0; 512];
++    disk.read(25 * BLOCK as u64 + 512, &mut part)
++        .expect("a read");
++    assert!(part == block(&model, 25 * BLOCK as u64)[512..1024]);
++    model.check(&disk);
++}
++
++#[test]
++fn a_block_damaged_on_the_worker_and_in_the_pool_is_an_error() {
++    let place = Place::small();
++    let (engine, model) = written(&place);
++    let damaged = block(&model, 50 * BLOCK as u64);
++    damage_on_worker(&place, damaged);
++    let at = find(&place.pool_snapshot(), damaged).expect("the block in the pool");
++    let mut wrong = damaged.to_vec();
++    wrong[700] ^= 4;
++    place.pool_write(at, &wrong);
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    let mut data = vec![0; BLOCK];
++    assert!(disk.read(50 * BLOCK as u64, &mut data).is_err());
++    disk.read(51 * BLOCK as u64, &mut data)
++        .expect("the block after it");
++    assert!(data == block(&model, 51 * BLOCK as u64));
++}
++
++/// The cleaner writes what it moves with a new checksum, so it must not move
++/// what is damaged.
++#[test]
++fn a_damaged_block_the_cleaner_moves_is_moved_as_written() {
++    let place = Place::small();
++    let (engine, mut model) = written(&place);
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    let (part, _) = on_worker(&place, block(&model, 0)).expect("the block in the worker's copy");
++    damage_on_worker(&place, block(&model, 0));
++    let deadline = Instant::now() + Duration::from_secs(120);
++    let mut round = 0;
++    while part.exists() {
++        assert!(Instant::now() < deadline, "the part was never cleaned");
++        for index in 0..8u64 {
++            let data = pattern(5000 + round * 8 + index, MIB as usize / 4);
++            model.write(&disk, 4 * MIB + index * MIB / 4, &data);
++        }
++        disk.flush().expect("a flush");
++        settle(&engine);
++        round += 1;
++    }
++    model.check(&disk);
 +}

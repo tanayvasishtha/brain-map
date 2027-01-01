@@ -284,7 +284,7 @@ def guard(state: dict, on: bool, touched: list[int] = (), rest_us: int = 0) -> N
     many(state, [None] * 2 * AT_ONCE)  # uses up the vmms that virtax made ahead
 
 
-def guarded(state: dict, touched: list[int], chosen: list[int], out: pathlib.Path) -> dict:
+def guarded(state: dict, touched: list[int], chosen: list[int], frames: dict[int, bytes], out: pathlib.Path) -> dict:
     """Every page with the guard and without, from one capture. First whether the guard leaves undamaged copies alone."""
     state = state | {"at_once": 3}  # each guard keeps a processor busy
     guard(state, True, touched)
@@ -319,7 +319,12 @@ def guarded(state: dict, touched: list[int], chosen: list[int], out: pathlib.Pat
         part["pages"] += 1
         part["hurt"] += row["without"] != classify.SAME
         part["hurt_with_guard"] += row["with"] != classify.SAME
-    out.mkdir(parents=True, exist_ok=True)
+    (out / "clips").mkdir(parents=True, exist_ok=True)
+    (out / "clips" / "control.gz").write_bytes(clips.pack(frames, {}))
+    for row in rows:
+        for name, ran in (("without", without), ("with", with_guard)):
+            if row[name] != classify.SAME:  # the others drew what the control drew
+                (out / "clips" / f"{row['block']}-{name}.gz").write_bytes(clips.pack(ran[row["block"]]["clip"], frames))
     (out / "guard.json").write_text(json.dumps({"undamaged": alone, "pages": rows}, separators=(",", ":")))
     return {"without": summary(list(without.values())), "with": summary(list(with_guard.values())), "moved": moved,
             "put_right": len(times), "after_us": {"median": times[len(times) // 2], "99th": times[len(times) * 99 // 100], "last": times[-1]} if times else {},
@@ -359,7 +364,7 @@ def main() -> None:
     elif given.rest:
         chosen = sorted(random.Random(3).sample(chosen, int(given.rest[0])))
     if given.what == "guard":
-        print(json.dumps(known | {"guard": guarded(state, touched, chosen, given.out)}, indent=2))
+        print(json.dumps(known | {"guard": guarded(state, touched, chosen, frames, given.out)}, indent=2))
         return
     results = every(state, chosen)
     print(json.dumps(known | {

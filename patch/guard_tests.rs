@@ -4,6 +4,8 @@ use kvm_bindings::{KVM_MEM_LOG_DIRTY_PAGES, kvm_userspace_memory_region};
 use kvm_ioctls::{Kvm, VcpuExit};
 
 use super::*;
+use crate::vm::guard_rings::{INDIRECT, WRITABLE};
+use vm_memory::{Bytes, GuestAddress};
 
 const CODE: u64 = 0x1000;
 const COUNT: u64 = 0x2000;
@@ -11,6 +13,7 @@ const LEFT: u64 = 0x3000;
 const BESIDE: u64 = 0x4000;
 const TABLE: u64 = 0x6000;
 const USED: u64 = 0x7000;
+const AVAIL: u64 = 0xa000;
 
 #[derive(Clone, Default)]
 struct Fake(Arc<Mutex<(Vec<Ring>, u64, bool)>>);
@@ -146,13 +149,27 @@ fn damage_beside_what_the_machine_writes_is_not_touched() {
 }
 
 fn device() -> Fake {
-    Fake(Arc::new(Mutex::new((vec![Ring { size: 4, table: TABLE, used: USED }], 0, false))))
+    Fake(Arc::new(Mutex::new((vec![Ring { size: 4, table: TABLE, avail: AVAIL, used: USED }], 0, false))))
 }
 
 fn descriptor(machine: &Machine, table: u64, at: u64, length: u32, flags: u16) {
     machine.guest.write_obj(length, GuestAddress(table + 8)).unwrap();
     machine.guest.write_obj(flags, GuestAddress(table + 12)).unwrap();
     machine.guest.write_obj(at, GuestAddress(table)).unwrap();
+}
+
+/// The machine hands the device the chain that starts at `head`.
+fn publish(machine: &Machine, head: u16) {
+    let index: u16 = machine.guest.read_obj(GuestAddress(AVAIL + 2)).unwrap();
+    machine.guest.write_obj(head, GuestAddress(AVAIL + 4 + 2 * u64::from(index % 4))).unwrap();
+    machine.guest.write_obj(index.wrapping_add(1), GuestAddress(AVAIL + 2)).unwrap();
+}
+
+/// The device says it is done with it.
+fn end(machine: &Machine, head: u16) {
+    let index: u16 = machine.guest.read_obj(GuestAddress(USED + 2)).unwrap();
+    machine.guest.write_obj(u32::from(head), GuestAddress(USED + 4 + 8 * u64::from(index % 4))).unwrap();
+    machine.guest.write_obj(index.wrapping_add(1), GuestAddress(USED + 2)).unwrap();
 }
 
 #[test]
@@ -165,6 +182,7 @@ fn what_a_device_may_write_is_left_alone() {
         } else {
             descriptor(&machine, TABLE + 16, LEFT - 100, 200, WRITABLE);
         }
+        publish(&machine, 1);
         std::thread::sleep(Duration::from_millis(20));
         machine.guest.write_obj(5u64, GuestAddress(LEFT)).unwrap();
         std::thread::sleep(Duration::from_millis(100));
@@ -174,25 +192,51 @@ fn what_a_device_may_write_is_left_alone() {
 }
 
 #[test]
-fn what_changed_as_a_device_ended_a_request_is_left_alone() {
+fn a_request_that_ends_and_whose_descriptor_is_used_again_is_left_alone() {
     let machine = Machine::start(device());
-    for index in 1..200u16 {
-        let value = u64::from(index);
+    for value in 1..300u64 {
+        // Every third time the whole of it is over before the guard can look.
+        let wait = || if value % 3 != 0 { std::thread::sleep(Duration::from_micros(300)) };
+        descriptor(&machine, TABLE, LEFT, 4096, WRITABLE);
+        publish(&machine, 0);
+        wait();
         machine.guest.write_obj(value, GuestAddress(LEFT)).unwrap();
-        machine.guest.write_obj(index, GuestAddress(USED + 2)).unwrap();
-        std::thread::sleep(Duration::from_micros(300));
+        end(&machine, 0);
+        descriptor(&machine, TABLE, 0x5000, 4096, WRITABLE);
+        publish(&machine, 0);
+        wait();
+        end(&machine, 0);
+        std::thread::sleep(Duration::from_micros(500));
         assert_eq!(machine.number(LEFT), value);
     }
 }
 
 #[test]
-fn a_device_that_does_nothing_hides_no_damage() {
+fn a_device_busy_elsewhere_hides_no_damage() {
     let machine = Machine::start(device());
     descriptor(&machine, TABLE, 0x5000, 4096, WRITABLE);
     descriptor(&machine, TABLE + 16, LEFT, 4096, 0); // it may only read this one
-    std::thread::sleep(Duration::from_millis(20));
     machine.guest.write_obj(5u64, GuestAddress(LEFT)).unwrap();
-    assert!(machine.until(|| machine.number(LEFT) == LEFT * 0x0101_0101));
+    for turn in 0..2000u16 {
+        publish(&machine, turn % 2);
+        std::thread::sleep(Duration::from_micros(400));
+        end(&machine, turn % 2);
+        if machine.number(LEFT) == LEFT * 0x0101_0101 {
+            return;
+        }
+    }
+    panic!("the page was let go of");
+}
+
+#[test]
+fn a_queue_that_cannot_be_right_stops_all_repairs() {
+    let machine = Machine::start(device());
+    descriptor(&machine, TABLE, u64::MAX - 5, 4096, INDIRECT);
+    publish(&machine, 0);
+    std::thread::sleep(Duration::from_millis(1));
+    machine.guest.write_obj(u16::MAX, GuestAddress(AVAIL + 2)).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!machine.mended().contains(&TABLE));
 }
 
 #[test]

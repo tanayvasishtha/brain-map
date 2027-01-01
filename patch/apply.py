@@ -43,7 +43,7 @@ def main() -> None:
             "        }\n"
             "        let guard = guard.map(guard::Ready::start).transpose()?;\n",
         )
-        text = once(text, "mod guard;\n", "mod guard;\nmod guard_others;\n")
+        text = once(text, "mod guard;\n", "mod guard;\nmod guard_others;\nmod guard_rings;\n")
         text = once(text, "pub struct Vm {\n", "pub struct Vm {\n    /// Ended first: it looks at all that follows.\n    _guard: Option<guard::Guard>,\n")
         text = once(text, "        Ok(Vm {\n            paused_us:", "        Ok(Vm {\n            _guard: guard,\n            paused_us:")
         # How often the machine was paused: what the vmm writes around a pause is no damage.
@@ -54,9 +54,9 @@ def main() -> None:
         edit(source / "memory.rs", "            flags: 0,\n", "            flags: if super::guard::wanted() { kvm_bindings::KVM_MEM_LOG_DIRTY_PAGES } else { 0 },\n")
         edit(source / "pci.rs", "    fn queues(&self) -> usize {\n        0\n    }\n", "    fn queues(&self) -> usize {\n        0\n    }\n    /// The queues its driver has set going.\n    fn rings(&self) -> Vec<super::guard::Ring> {\n        Vec::new()\n    }\n")
         edit(source / "pci.rs", "    pub fn quiesce(&mut self) -> anyhow::Result<()> {\n", "    pub fn rings(&self) -> Vec<super::guard::Ring> {\n        self.functions.iter().flatten().flat_map(|function| function.rings()).collect()\n    }\n\n    pub fn quiesce(&mut self) -> anyhow::Result<()> {\n")
-        edit(source / "virtio/mod.rs", "    fn queues(&self) -> usize {\n        self.settings.len()\n    }\n", "    fn queues(&self) -> usize {\n        self.settings.len()\n    }\n\n    fn rings(&self) -> Vec<crate::vm::guard::Ring> {\n        self.settings\n            .iter()\n            .filter(|queue| queue.enabled)\n            .map(|queue| crate::vm::guard::Ring { size: queue.size, table: queue.desc, used: queue.used })\n            .collect()\n    }\n")
+        edit(source / "virtio/mod.rs", "    fn queues(&self) -> usize {\n        self.settings.len()\n    }\n", "    fn queues(&self) -> usize {\n        self.settings.len()\n    }\n\n    fn rings(&self) -> Vec<crate::vm::guard::Ring> {\n        self.settings\n            .iter()\n            .filter(|queue| queue.enabled)\n            .map(|queue| crate::vm::guard::Ring { size: queue.size, table: queue.desc, avail: queue.avail, used: queue.used })\n            .collect()\n    }\n")
         module.write_text(text, encoding="utf-8", newline="\n")
-    for name in ("brainmap.rs", "guard.rs", "guard_others.rs", "guard_tests.rs"):
+    for name in ("brainmap.rs", "guard.rs", "guard_others.rs", "guard_rings.rs", "guard_tests.rs"):
         shutil.copyfile(HERE / name, source / name)
     # The vmm only talks to the host module, which virtax-install builds on the
     # server. Building it again here would need Zig and the kernel's headers.

@@ -1,0 +1,13 @@
+GitHub run 53175748121: follow::a_place_kept_for_a_put_and_found_again_as_another_segment_of_the_same_layer_is_another_life,
+120 times on each of five runners a side, 8 at once. Every failure is the same check, follow.rs line 4684.
+
+with the change (runner 1): 35 of 120 failed
+with the change (runner 2): 8 of 120 failed
+with the change (runner 3): 14 of 120 failed
+with the change (runner 4): 14 of 120 failed
+with the change (runner 5): 45 of 120 failed
+0.1.30 as released (runner 1): 16 of 120 failed
+0.1.30 as released (runner 2): 23 of 120 failed
+0.1.30 as released (runner 3): 39 of 120 failed
+0.1.30 as released (runner 4): 42 of 120 failed
+0.1.30 as released (runner 5): 33 of 120 failed

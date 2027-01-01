@@ -3,7 +3,7 @@
 # With the word test, runs the patch's own tests instead of building the vmm.
 # Needs clang, git, curl, python3, protoc and a Rust toolchain.
 set -euo pipefail
-version=${VIRTAX_VERSION:-0.1.29}
+version=${VIRTAX_VERSION:-0.1.30}
 here=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$here/build"
 cd "$here/build"

@@ -18,7 +18,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
-      - run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
+      - run: git clone -q --depth 1 -b v0.1.30 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
       - if: matrix.which == 'checked'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - name: The tests that come with the change
@@ -49,44 +49,38 @@ jobs:
       - uses: actions/cache@v4
         id: built
         with:
-          path: virtax-storage-checked
-          key: storage-${{ hashFiles('patch/*') }}
+          path: |
+            virtax-storage-checked
+            virtax-vmm
+          key: storage-0.1.30-${{ hashFiles('patch/*') }}
       - if: steps.built.outputs.cache-hit != 'true'
-        run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && cd virtax && ./setup
+        run: git clone -q --depth 1 -b v0.1.30 https://github.com/boxd-sh/virtax && cd virtax && ./setup
       - if: steps.built.outputs.cache-hit != 'true'
         run: |
           python3 patch/apply.py virtax && patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
-          cd virtax && PATH="/usr/local/bin:$PATH" cargo build --release -p virtax-worker && cp target/release/virtax-worker ../virtax-storage-checked
+          cd virtax && PATH="/usr/local/bin:$PATH" cargo build --release -p virtax-worker -p virtax-vmm && cp target/release/virtax-worker ../virtax-storage-checked && cp target/release/virtax-vmm ..
       - uses: actions/upload-artifact@v4
         with:
           name: storage
-          path: virtax-storage-checked
+          path: |
+            virtax-storage-checked
+            virtax-vmm
   disk:
     needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            build/virtax-vmm
-            build/guest-doom
-            build/guest-bank
-            build/guest-bank-checked
-            build/freedoom1.wad
-          key: build-${{ hashFiles('patch/apply.py', 'patch/brainmap.rs') }}
-          restore-keys: build-
       - uses: actions/download-artifact@v4
         with:
           name: storage
-      - run: infra/up.sh build/virtax-vmm
+      - run: chmod +x virtax-vmm && infra/up.sh virtax-vmm
       - name: Damage a disk
         run: |
           source .virtax/env
           pid=$(pgrep -f 'virtax-worker storage' | head -1); export STORAGE_UNIT=$(ps -o unit= -p $pid | xargs)
           try() { sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" STORAGE_UNIT="$STORAGE_UNIT" TRIAL=$1 OUT=$PWD/disk-$1.json python3 runner/disk.py; }
-          echo "== virtax 0.1.29, $STORAGE_UNIT"; try 1
+          echo "== virtax 0.1.30, $STORAGE_UNIT"; try 1
           worker=$(sudo readlink -f /proc/$(pgrep -f 'virtax-worker storage' | head -1)/exe)
           sudo systemctl cat "$STORAGE_UNIT" | grep ExecStart
           sudo install -m 755 virtax-storage-checked /usr/local/bin/

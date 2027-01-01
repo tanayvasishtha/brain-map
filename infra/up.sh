@@ -5,7 +5,7 @@
 set -euo pipefail
 
 patched=$(realpath "$1")
-version=${VIRTAX_VERSION:-0.1.29}
+version=${VIRTAX_VERSION:-0.1.30}
 pool=${POOL_SIZE:-60GiB}
 base=https://storage.googleapis.com/virtax-releases
 dir=$PWD/.virtax

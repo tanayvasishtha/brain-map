@@ -1111,10 +1111,10 @@ index 90353ea..0ff1eb0 100644
  
 diff --git a/worker/storage/tests/engine/damaged.rs b/worker/storage/tests/engine/damaged.rs
 new file mode 100644
-index 0000000..1ef0f66
+index 0000000..4e904e3
 --- /dev/null
 +++ b/worker/storage/tests/engine/damaged.rs
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,225 @@
 +//! Data of a log that was damaged on a worker's disk, or in the pool.
 +
 +use super::*;
@@ -1144,7 +1144,11 @@ index 0000000..1ef0f66
 +}
 +
 +pub fn find(bytes: &[u8], block: &[u8]) -> Option<u64> {
-+    let at = bytes.chunks_exact(BLOCK).position(|found| found == block)?;
++    let at = bytes
++        .as_chunks::<BLOCK>()
++        .0
++        .iter()
++        .position(|found| found == block)?;
 +    Some((at * BLOCK) as u64)
 +}
 +

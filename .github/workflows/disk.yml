@@ -24,10 +24,10 @@ jobs:
           key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
       - run: infra/up.sh build/virtax-vmm
       - name: Damage a disk
-        run: source .virtax/env && sudo -E env "PATH=$PATH" python3 runner/disk.py
+        run: source .virtax/env && sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" python3 runner/disk.py
       - name: What the storage server said
         if: always()
         run: |
-          source .virtax/env; vx machine create --help | sed -n 1,60p; vx machine plug --help | head -30
+          source .virtax/env; vx machine create --help | grep -iE -A4 'disk|block|plug' | tail -40
           sudo find /var/lib/virtax/storage -maxdepth 4 | head -60; ps -eo pid,args | grep -i virtax | head -20
           sudo journalctl -u 'virtax*' --no-pager | grep -iE 'WARN|ERROR|checksum|torn|corrupt' | tail -n 60 || true

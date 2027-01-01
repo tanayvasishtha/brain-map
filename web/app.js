@@ -625,7 +625,7 @@ const twice = (from) => load(from).catch(() => new Promise((done) => setTimeout(
 
 async function start() {
   // The real map if there is one, and the preview if not.
-  document.querySelector(`#which a:nth-child(${fixed ? 3 : bank ? 2 : 1})`).setAttribute("aria-current", "page");
+  document.querySelector(`#which a:nth-child(${fixed ? 4 : bank ? 3 : 1})`).setAttribute("aria-current", "page");
   let found;
   try {
     found = (await twice(fixed ? "fixed" : bank ? "bank" : "data")) || (!bank && (await twice("preview")));

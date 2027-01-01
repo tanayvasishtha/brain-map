@@ -26,6 +26,11 @@ class Report:
     message: str = ""
     frames: dict[int, str] = field(default_factory=dict)
     touched: list[int] = field(default_factory=list)
+    # From the guard: pages guarded, passes, changes it was not sure of; and each page it put right, with the time in microseconds.
+    guard: list[int] = field(default_factory=list)
+    mended: list[tuple[int, int]] = field(default_factory=list)
+    # Pages it stopped guarding: True where it could not tell who wrote them.
+    let_go: dict[int, bool] = field(default_factory=dict)
 
 
 def parse(text: str) -> Report:
@@ -37,6 +42,14 @@ def parse(text: str) -> Report:
             report.frames[int(tic)] = digest
         elif word == "touched":
             report.touched = [int(page) for page in rest.split(",") if page]
+        elif word == "guard":
+            report.guard = [int(number) for number in rest.split()]
+        elif word == "mended":
+            at, when = rest.split()
+            report.mended.append((int(at), int(when)))
+        elif word == "letgo":
+            at, unsure = rest.split()
+            report.let_go.setdefault(int(at) // 4096, unsure == "1")
         elif word == "message":
             report.message = bytes.fromhex(rest).decode("utf-8", "replace").strip("\0\n ")
         elif word == "job":

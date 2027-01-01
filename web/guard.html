@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d0f22">
+<title>Brain Map: the guard</title>
+<meta name="description" content="The same page of memory wrecked in two copies of one running computer. One of them has the guard, which puts it right while the game goes on.">
+<meta name="twitter:creator" content="@TanayVasishtha">
+<link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="guard/guard.json" as="fetch" crossorigin>
+<link rel="stylesheet" href="style.css">
+
+<canvas id="wall" tabindex="0" role="application" aria-label="Every page that was wrecked, as a square. Arrow keys move between those with a recording." aria-busy="true"></canvas>
+
+<footer>
+  <section id="overview" class="disk">
+    <div id="title">
+      <h1>Brain Map</h1>
+      <a href="https://x.com/TanayVasishtha" target="_blank" rel="noopener">@TanayVasishtha</a>
+    </div>
+    <nav id="which" aria-label="What is damaged">
+      <a href="./">Doom</a>
+      <a href="guard.html" aria-current="page">Doom, guarded</a>
+      <a href="./?bank">Bank</a>
+      <a href="./?fixed">Bank, fixed</a>
+      <a href="disk.html">Disk</a>
+    </nav>
+    <p id="intro" aria-live="polite">Loading the two copies</p>
+    <div id="legend" aria-label="What the colours mean">
+      <p><i style="--mark: #6d74a3"></i>No change</p>
+      <p><i style="--mark: #43c59e"></i>Saved by the guard</p>
+      <p><i style="--mark: #ff7a1a"></i>Glitched</p>
+      <p><i style="--mark: #ee2f78"></i>Game died</p>
+      <p><i style="--mark: #59c9ff"></i>Linux died</p>
+      <p><i style="--mark: #ffc83d"></i>Machine stopped</p>
+    </div>
+    <button id="break" class="primary" disabled>Break another</button>
+  </section>
+</footer>
+<script type="module" src="guard.js"></script>
+</html>

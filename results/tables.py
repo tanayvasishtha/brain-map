@@ -27,6 +27,10 @@ def count(rows: list[dict]) -> str:
     return ", ".join(f"{name} {seen[name]:,}" for name in ("same", "wrong", "told", "died", "linux", "machine", "picture") if seen[name])
 
 
+guard = json.loads((HERE / "guard-pages.json").read_text())["pages"]
+for which in ("without", "with"):
+    print(f"Doom, {which} the guard: {len(guard):,} copies\n  all: " + ", ".join(f"{name} {count:,}" for name, count in collections.Counter(page[which] for page in guard).most_common()))
+
 for name, path in MAPS.items():
     data = json.loads(path.read_text())
     rows = data.get("blocks") or data["rows"]

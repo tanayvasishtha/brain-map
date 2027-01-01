@@ -1,0 +1,194 @@
+{"undamaged": {"ran": 40, "put_right": 0, "same": 40, "had_a_guard": 40, "guarded": 32519.0, "passes_a_second": 369, "unsure": 4.0}}
+{
+  "controls_identical": true,
+  "tics_agreed": 70,
+  "pages_used": 2578,
+  "pages": 32768,
+  "guard": {
+    "without": {
+      "machine": 25,
+      "same": 115,
+      "linux": 46,
+      "game": 44,
+      "picture": 10
+    },
+    "with": {
+      "same": 224,
+      "linux": 6,
+      "game": 5,
+      "picture": 2,
+      "machine": 3
+    },
+    "moved": {
+      "linux > same": 41,
+      "machine > same": 21,
+      "same > same": 115,
+      "game > same": 39,
+      "linux > linux": 5,
+      "game > game": 5,
+      "picture > same": 8,
+      "picture > picture": 2,
+      "machine > machine": 3,
+      "machine > linux": 1
+    },
+    "put_right": 196,
+    "after_us": {
+      "median": 3620,
+      "99th": 19620,
+      "last": 22619
+    },
+    "put_right_elsewhere": 0,
+    "parts": {
+      "linux: Linux's code": {
+        "pages": 78,
+        "hurt": 31,
+        "hurt_with_guard": 6
+      },
+      "linux: Linux's small records": {
+        "pages": 43,
+        "hurt": 23,
+        "hurt_with_guard": 2
+      },
+      "game: Doom's code": {
+        "pages": 10,
+        "hurt": 10,
+        "hurt_with_guard": 1
+      },
+      "game: Doom's own memory": {
+        "pages": 17,
+        "hurt": 9,
+        "hurt_with_guard": 2
+      },
+      "linux: Linux's own data": {
+        "pages": 24,
+        "hurt": 8,
+        "hurt_with_guard": 1
+      },
+      "linux: Linux's working memory": {
+        "pages": 17,
+        "hurt": 6,
+        "hurt_with_guard": 0
+      },
+      "game: The level's wall pieces": {
+        "pages": 6,
+        "hurt": 6,
+        "hurt_with_guard": 0
+      },
+      "linux: A page table": {
+        "pages": 5,
+        "hurt": 3,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable finetangent, the tangent table": {
+        "pages": 3,
+        "hurt": 3,
+        "hurt_with_guard": 1
+      },
+      "files: A piece of a file": {
+        "pages": 5,
+        "hurt": 2,
+        "hurt_with_guard": 0
+      },
+      "game: The level's wall sides": {
+        "pages": 2,
+        "hurt": 2,
+        "hurt_with_guard": 0
+      },
+      "game: The level's drawing order": {
+        "pages": 2,
+        "hurt": 2,
+        "hurt_with_guard": 0
+      },
+      "other: Another program's memory": {
+        "pages": 5,
+        "hurt": 2,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable states, the table of what every creature does next": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable ylookup": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable visplanes, the list of floors and ceilings to draw": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Sprite BKEYA0": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's STCFN077, a letter for messages": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 1
+      },
+      "game: The level's corners": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: The level's lines": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Floor picture FLOOR4_8": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture WLITA0": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Picture of the imp, TROOC1": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable finesine, the sine table": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 1
+      },
+      "game: Wall picture WALL24_1": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Floor picture CEIL3_3": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Floor picture FWATER1": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's THINGS, where everyone starts": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture TTALL1_2": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 1
+      },
+      "game: Picture of the imp, TROOG4G6": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      }
+    }
+  }
+}

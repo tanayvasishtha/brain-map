@@ -5,7 +5,7 @@ on:
       what:
         description: gate runs samples, map runs every page in use
         type: choice
-        options: [gate, map, map 60, map 600]
+        options: [gate, map, map 60, map 600, guard, guard 240]
         default: gate
       program:
         type: choice

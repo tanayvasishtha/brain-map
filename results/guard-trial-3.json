@@ -1,0 +1,189 @@
+{"undamaged": {"ran": 40, "put_right": 0, "same": 40, "had_a_guard": 40, "guarded": 32492.5, "passes_a_second": 778, "unsure": 5.0}}
+{
+  "controls_identical": true,
+  "tics_agreed": 70,
+  "pages_used": 2628,
+  "pages": 32768,
+  "guard": {
+    "without": {
+      "same": 118,
+      "linux": 48,
+      "game": 51,
+      "machine": 17,
+      "picture": 6
+    },
+    "with": {
+      "same": 236,
+      "linux": 2,
+      "machine": 2
+    },
+    "moved": {
+      "same > same": 118,
+      "linux > same": 46,
+      "game > same": 51,
+      "machine > same": 15,
+      "linux > linux": 2,
+      "picture > same": 6,
+      "machine > machine": 2
+    },
+    "put_right": 225,
+    "after_us": {
+      "median": 903,
+      "99th": 15083,
+      "last": 19697
+    },
+    "put_right_elsewhere": 0,
+    "parts": {
+      "linux: Linux's code": {
+        "pages": 77,
+        "hurt": 34,
+        "hurt_with_guard": 0
+      },
+      "linux: Linux's small records": {
+        "pages": 42,
+        "hurt": 11,
+        "hurt_with_guard": 1
+      },
+      "linux: Linux's own data": {
+        "pages": 23,
+        "hurt": 10,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's own memory": {
+        "pages": 11,
+        "hurt": 9,
+        "hurt_with_guard": 0
+      },
+      "game: The level's lines": {
+        "pages": 9,
+        "hurt": 9,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's code": {
+        "pages": 8,
+        "hurt": 8,
+        "hurt_with_guard": 0
+      },
+      "linux: Linux's working memory": {
+        "pages": 24,
+        "hurt": 7,
+        "hurt_with_guard": 3
+      },
+      "game: The level's wall pieces": {
+        "pages": 5,
+        "hurt": 5,
+        "hurt_with_guard": 0
+      },
+      "linux: A page table": {
+        "pages": 7,
+        "hurt": 4,
+        "hurt_with_guard": 0
+      },
+      "other: Another program's memory": {
+        "pages": 9,
+        "hurt": 4,
+        "hurt_with_guard": 0
+      },
+      "files: A piece of a file": {
+        "pages": 2,
+        "hurt": 2,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable finetangent, the tangent table": {
+        "pages": 2,
+        "hurt": 2,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable vissprites, the list of sprites to draw": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture WALL04_7": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Floor picture FLOOR0_1": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture SKY1": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Floor picture GRASS2": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture WALL78_1": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Picture of the shotgun guy, SPOSA4A6": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Picture of the imp, TROOG4G6": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Sprite LAUNA0": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Picture of the shotgun, SHTGB0": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Sprite TREDD0": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: The level's rooms": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's LINEDEFS, the level's lines": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable tantoangle, the angle table": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable finesine, the sine table": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable states, the table of what every creature does next": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's stack": {
+        "pages": 1,
+        "hurt": 1,
+        "hurt_with_guard": 0
+      },
+      "game: Floor picture FLAT5_4": {
+        "pages": 1,
+        "hurt": 0,
+        "hurt_with_guard": 0
+      }
+    }
+  }
+}

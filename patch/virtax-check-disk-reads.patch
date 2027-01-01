@@ -438,7 +438,7 @@
 +    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
 +    let mut model = Model::new(SIZE);
 +    for index in 0..40u64 {
-+        let data = pattern(900 + index, 3 * BLOCK);
++        let data = pattern(901 + 2 * index, 3 * BLOCK);
 +        model.write(&disk, index * 5 * BLOCK as u64, &data);
 +    }
 +    disk.flush().expect("a flush");
@@ -553,7 +553,7 @@
 +    while part.exists() {
 +        assert!(Instant::now() < deadline, "the part was never cleaned");
 +        for index in 0..8u64 {
-+            let data = pattern(5000 + round * 8 + index, MIB as usize / 4);
++            let data = pattern(5001 + 2 * (round * 8 + index), MIB as usize / 4);
 +            model.write(&disk, 4 * MIB + index * MIB / 4, &data);
 +        }
 +        disk.flush().expect("a flush");

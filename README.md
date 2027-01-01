@@ -16,7 +16,7 @@ It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virt
 
 ## What it found in Doom
 
-The maps were made on virtax 0.1.29, the newest version at the time. Version 0.1.30 came out on January 1, and `gate` passes on it too. The machine has 32,768 pages of memory. In two seconds of play it used 2,376 of them, so the map took 2,376 copies: 15 minutes on one free GitHub runner with 4 processors.
+The maps were made on virtax 0.1.29, the newest version at the time. Version 0.1.30 came out on January 1, and `gate` passes on it too (`results/doom-gate-0.1.30.json`). The machine has 32,768 pages of memory. In two seconds of play it used 2,376 of them, so the map took 2,376 copies: 15 minutes on one free GitHub runner with 4 processors.
 
 | Outcome | Copies |
 |---|---|
@@ -42,7 +42,7 @@ How often wrecking one page killed the game, Linux or the machine within those t
 
 Wrecked one at a time, 6 in 10 of the pages of Linux's code in use changed nothing on screen. Every page of Doom's code in use was fatal.
 
-**Does it repeat?** In each map, 100 pages were wrecked a second time. The same outcome came back 95 and 98 times, and the same frames 99 and 98 times. In a trial of 60 pages the frames matched only 51 times. A later trial matched 60 of 60, and its cause is not known.
+**Does it repeat?** In each map, 100 pages were wrecked a second time. The same outcome came back 95 and 98 times, and the same frames 99 and 98 times. In a trial of 60 pages the frames matched only 51 times. A later trial matched 60 of 60, and its cause is not known. The output of those two trials was not kept.
 
 **Limits.** Two seconds is short: a copy that shows no change may still fail later. A page counts as in use if one of the undamaged copies touched it.
 
@@ -79,11 +79,11 @@ Of the 191, 168 had a changed name in them, such as `customer 117X1`. In 22 the 
 
 The errors that are left come from SQLite's page cache and from the bank's own code and memory, which hold no checksum.
 
-`tests/log_check.c` tests the change without virtax. It changes one bit of the log and reads everything again, 3,000 times. SQLite gave wrong data with no error 2,397 times, and with the change never. In 200 checkpoints, SQLite wrote the damage into the database file or read it back wrong 155 times with no error, and with the change never. Busy, healthy databases raised no error.
+`tests/log_check.c` tests the change without virtax. It changes one bit of the log and reads everything again, 3,000 times. SQLite gave wrong data with no error 2,397 times, and with the change never. In 200 checkpoints, SQLite wrote the damage into the database file or read it back wrong 155 times with no error, and with the change never. Busy, healthy databases raised no error. `infra/build.sh test` prints these counts, here and on GitHub.
 
 SQLite's own tests of its log, pager, crashes and corruption [run on both](.github/workflows/sqlite.yml): 103 files, about 217,000 tests. All pass without the change. With it, one differs: `wal6-4.4.2` wipes the log and expects "database disk image is malformed", and gets "disk I/O error". This is not SQLite's whole test suite.
 
-**What it costs.** Reading 4,000 rows from the log with almost nothing cached took 792 microseconds instead of 694, on one laptop. Damage to the checksum itself is now reported too, though the data is right. SQLite's makers may have good reasons for not checking here. The change has not been sent to them.
+**What it costs.** Reading 4,000 rows from the log with almost nothing cached took 496 microseconds instead of 414 on a GitHub runner, and one small transaction 8.4 instead of 6.8. Damage to the checksum itself is now reported too, though the data is right. SQLite's makers may have good reasons for not checking here. The change has not been sent to them.
 
 **Does it repeat?** In each of the four maps, 100 places were hit a second time. The outcome was the same all 400 times, and the frames 399 times.
 
@@ -99,11 +99,11 @@ virtax writes each disk as a log. Every write gets a checksum, and the data is k
 |---|---|---|
 | 500 blocks, on the server | 500 wrong, no error | 0 wrong, all repaired |
 | 500 others, after the storage server was started again | 500 wrong, no error. The restart repaired the first 500 | 0 wrong, all repaired |
-| 250 in the pool only, and 41 seconds later the same 250 on the server | 750 wrong, no error | 0 wrong, all repaired |
+| 250 in the pool only, and later the same 250 on the server | 750 wrong, no error | 0 wrong, all repaired |
 | A new machine, from a point taken after that | the same 750 wrong | 0 wrong |
 | 100 more, on the server and in the pool at once | 850 wrong, no error | 0 wrong, 100 errors |
 
-The second row shows what virtax does well. When its storage server starts, it reads back what was written since its last checkpoint. It finds a checksum that does not match there, and goes on from the pool's copy. What lies before the checkpoint is not read back. In two earlier trials on 0.1.29 a point was taken first, and all 1,000 blocks stayed wrong after the restart.
+The second row shows what virtax does well. When its storage server starts, it reads back what was written since its last checkpoint. It finds a checksum that does not match there, and goes on from the pool's copy. What lies before the checkpoint is not read back. In two earlier trials on 0.1.29 a point was taken first, and all 1,000 blocks stayed wrong after the restart (`results/disk-trial-0.1.29-*`).
 
 The table is one trial. Two more gave the same numbers in every row, and the pool was right again after 22 and 12 seconds.
 
@@ -162,7 +162,7 @@ So a large read takes about a tenth longer. The first read after a start has to 
 
 ## Run it
 
-You need x86-64 Linux with KVM, kernel 6.17 or later, sudo without a password, clang, protoc, jq and Rust.
+You need x86-64 Linux with KVM, kernel 6.17 or later, sudo without a password, a running SSH server, clang, git, curl, patch, python3, protoc, jq and Rust.
 
 ```sh
 infra/build.sh
@@ -197,7 +197,7 @@ int main(void) {
 }
 ```
 
-A program fits if undamaged copies of it draw the same thing on the same tic, so it must not read the clock or real randomness. `gate` checks that first. `guest/bank.c` is a whole example in about 170 lines.
+A program fits if undamaged copies of it draw the same thing on the same tic, so it must not read the clock or real randomness. `gate` checks that first. `guest/bank.c` is a whole example in under 200 lines.
 
 `--damage BYTES` wrecks less than a page. `--places N` wrecks each page in N places, with a copy for each.
 
@@ -218,4 +218,4 @@ Game corruptors have scrambled console memory for fun for years, and fault injec
 
 ## Licences
 
-`guest/doom.c` links [doomgeneric](https://github.com/ozkl/doomgeneric) and is GPL-2.0. `guest/bank.c` links SQLite and uses the font8x8 font, both in the public domain, and so is the change to SQLite. `patch/` changes virtax and falls under virtax's own licence. The rest is MIT. Freedoom and Familjen Grotesk (OFL) keep their own licences.
+`guest/doom.c` links [doomgeneric](https://github.com/ozkl/doomgeneric) and is GPL-2.0 (`guest/LICENSE-GPL-2.0.txt`). The changes to virtax in `patch/` are under the licence of virtax's core, PolyForm Noncommercial 1.0.0 with the Virtax Small Company Exception (`patch/LICENSE`). The change to SQLite is in the public domain, as SQLite and the font8x8 font are. The rest is MIT (`LICENSE`). Freedoom and Familjen Grotesk (`web/fonts/OFL.txt`) keep their own licences.

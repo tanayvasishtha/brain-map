@@ -94,7 +94,7 @@ Wrecked one at a time, 6 in 10 of the pages of Linux's code in use changed nothi
 
 ## The guard: repairing a running machine
 
-![One page of memory wrecked in two copies at the same instant. Without the guard the game dies. With it, the game plays on. Below, every page tried, coloured by what became of it.](results/guard.png)
+![One page of memory wrecked in two copies at the same instant. Without the guard, walls turn to coloured noise. With it, the game looks as it should. Below, every page tried, coloured by what became of it.](clips/guard.webp)
 
 The map shows what one wrecked page does. So I built something that undoes it while the machine runs: [`patch/guard.rs`](patch/guard.rs), a thread in virtax's vmm that finds memory which changed with nobody writing it, and writes the right bytes back. The machine is not stopped, and nothing runs inside it.
 

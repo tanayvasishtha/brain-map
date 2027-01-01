@@ -8,9 +8,11 @@ jobs:
   repeat:
     strategy:
       fail-fast: false
+      max-parallel: 10
       matrix:
-        which: [plain, all, no-patrol, no-wrote, no-clean-check, none]
-    name: repeat (${{ matrix.which }})
+        which: [plain, all]
+        part: [1, 2, 3, 4, 5]
+    name: repeat (${{ matrix.which }}, ${{ matrix.part }})
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -41,7 +43,7 @@ jobs:
           PY
           cargo test --release -p virtax-storage --test engine --no-run
           name=a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches
-          for i in $(seq 10); do
+          for i in $(seq 12); do
             timeout 120 cargo test --release -p virtax-storage --test engine -- --exact $name --test-threads 1 --nocapture > ../one.txt 2>&1 || echo "FAILED $i"
             echo "RUN $i looks $(grep -ac SEEN ../one.txt)"; grep -a SEEN ../one.txt | sed -n '1p;2p;$p' | cut -c1-900
           done

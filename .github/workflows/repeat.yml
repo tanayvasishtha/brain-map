@@ -9,32 +9,39 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        which: [plain, checked]
-        part: [1, 2, 3, 4, 5]
-    name: repeat (${{ matrix.which }}, ${{ matrix.part }})
+        which: [plain, all, no-patrol, no-wrote, no-clean-check, none]
+    name: repeat (${{ matrix.which }})
     runs-on: ubuntu-26.04
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
       - run: git clone -q --depth 1 -b v0.1.30 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
-      - if: matrix.which == 'checked'
+      - if: matrix.which != 'plain'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - run: |
           cd virtax
-          # Says both numbers, on both sides.
-          python3 - <<'PY'
-          import pathlib
-          p = pathlib.Path("worker/storage/tests/engine.rs"); t = p.read_text()
-          a = 'assert!(local_files(&place, "worker-0", "v-0") <= held(&place.record, "v-0"));'
-          assert t.count(a) == 1
-          p.write_text(t.replace(a, 'let (l, h) = (local_files(&place, "worker-0", "v-0"), held(&place.record, "v-0")); assert!(l <= h, "local {l} pool {h}");'))
+          W=${{ matrix.which }} python3 - <<'PY'
+          import os, pathlib, re
+          w = os.environ["W"]
+          def change(path, a, b):
+              p = pathlib.Path("worker/storage/" + path); t = p.read_text(); assert t.count(a) == 1, (a, t.count(a)); p.write_text(t.replace(a, b))
+          if w in ("no-patrol", "none"): change("src/engine/patrol.rs", '.spawn("virtax-patrol".to_owned(), move || keep_patrol(&weak));', '.spawn("virtax-patrol".to_owned(), move || if false { keep_patrol(&weak) });')
+          if w in ("no-wrote", "none"): change("src/engine/layer.rs", "self.sums.wrote(ordinal, within, data, *crc);", "if false { self.sums.wrote(ordinal, within, data, *crc); }")
+          if w in ("no-clean-check", "none"): change("src/engine/layer.rs", "layer.checked(place + done * 512, &mut data[offset..], Missing::Read)?;", "if false { layer.checked(place + done * 512, &mut data[offset..], Missing::Read)?; }")
+          change("tests/engine.rs", 'assert!(local_files(&place, "worker-0", "v-0") <= held(&place.record, "v-0"));', """for turn in 0..40 {
+                  let mut here: Vec<u32> = std::fs::read_dir(place.dir.path().join("worker-0/layers/v-0")).expect("dir").filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).collect();
+                  here.sort();
+                  let found = stats(&engine, "v-0");
+                  let pool = held(&place.record, "v-0");
+                  println!("SEEN {turn} local {} pool {pool} here {here:?} live {:?} given {:?}", here.len(), found.live.keys().collect::<Vec<_>>(), found.given_back);
+                  if here.len() <= pool { break; }
+                  thread::sleep(Duration::from_millis(250));
+              }""")
           PY
           cargo test --release -p virtax-storage --test engine --no-run
-          name=a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches; bad=0
-          for i in $(seq 12); do
-            began=$(date +%s); what=ok
-            timeout 300 cargo test --release -p virtax-storage --test engine -- --exact $name --test-threads 1 > ../one.txt 2>&1 || { bad=$((bad + 1)); what="FAILED $(grep -a -A1 'panicked at' ../one.txt | tail -1 | cut -c1-200)"; }
-            echo "RUN $i $(($(date +%s) - began)) s $what"
+          name=a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches
+          for i in $(seq 10); do
+            timeout 120 cargo test --release -p virtax-storage --test engine -- --exact $name --test-threads 1 --nocapture > ../one.txt 2>&1 || echo "FAILED $i"
+            echo "RUN $i looks $(grep -ac SEEN ../one.txt)"; grep -a SEEN ../one.txt | sed -n '1p;2p;$p' | cut -c1-900
           done
-          echo "RESULT failed $bad of 12"

@@ -1,0 +1,36 @@
+{
+  "controls_identical": true,
+  "tics_agreed": 70,
+  "pages_used": 2636,
+  "pages": 32768,
+  "outcomes": {
+    "1": {
+      "same": 117,
+      "picture": 2,
+      "machine": 1
+    },
+    "16": {
+      "same": 111,
+      "linux": 2,
+      "game": 3,
+      "picture": 4
+    },
+    "256": {
+      "same": 98,
+      "linux": 7,
+      "game": 9,
+      "picture": 5,
+      "machine": 1
+    },
+    "4096": {
+      "linux": 26,
+      "same": 59,
+      "game": 22,
+      "picture": 3,
+      "machine": 10
+    },
+    "unused, 4096": {
+      "same": 100
+    }
+  }
+}

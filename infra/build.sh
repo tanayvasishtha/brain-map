@@ -1,17 +1,26 @@
 #!/usr/bin/env bash
 # Builds the patched vmm and the guests, and fetches the game: infra/build.sh
 # With the word test, runs the patch's own tests instead of building the vmm.
-# Needs clang, git, curl, python3, protoc and a Rust toolchain.
+# Needs clang, git, curl, python3, patch, protoc and a Rust toolchain.
 set -euo pipefail
 version=${VIRTAX_VERSION:-0.1.30}
 here=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$here/build"
 cd "$here/build"
 
+# One of another version is left alone: VIRTAX_VERSION says which to build.
+if [ -d virtax ] && [ "$(git -C virtax describe --tags)" != "v$version" ]; then
+    echo "build/virtax is $(git -C virtax describe --tags), not v$version: move it away first" >&2
+    exit 1
+fi
 [ -d virtax ] || git clone -q --depth 1 -b "v$version" https://github.com/boxd-sh/virtax
-[ -d doomgeneric ] || git clone -q --depth 1 https://github.com/ozkl/doomgeneric
+if [ ! -d doomgeneric ]; then
+    git clone -q https://github.com/ozkl/doomgeneric
+    git -C doomgeneric checkout -q e257a09527062bfb986b6e5e0780839b6cbd5b71
+fi
 if [ ! -f freedoom1.wad ]; then
     curl -fsSLO https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip
+    echo "3f9b264f3e3ce503b4fb7f6bdcb1f419d93c7b546f4df3e874dd878db9688f59  freedoom-0.13.0.zip" | sha256sum -c --quiet
     python3 -m zipfile -e freedoom-0.13.0.zip .
     mv freedoom-0.13.0/freedoom1.wad .
 fi

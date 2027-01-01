@@ -1,0 +1,10 @@
+brainmap.rs, apply.py and virtax-check-disk-reads.patch change the core of
+virtax and hold parts of it. They are under the licence of that core: PolyForm
+Noncommercial 1.0.0 with the Virtax Small Company Exception.
+
+    https://github.com/boxd-sh/virtax/blob/v0.1.30/LICENSE
+
+Required Notice: Copyright (c) 2026 Azin Tech Operating Company B.V.
+
+sqlite-check-log-reads.patch changes SQLite and is in the public domain, as
+SQLite is.

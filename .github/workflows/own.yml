@@ -22,3 +22,4 @@ jobs:
       - run: cd virtax && cargo fmt -p virtax-storage -- --check | head -60
       - run: |
           cd virtax; for round in 1 2 3; do cargo test -p virtax-storage -- damaged:: patrol:: sums:: 2>&1 | grep -aE '^test |panicked|^error|assert|left:|right:' ; done
+      - run: cd virtax && rustup component add clippy && cargo clippy -p virtax-storage --tests 2>&1 | grep -vE 'Compiling|Checking' | tail -n 120

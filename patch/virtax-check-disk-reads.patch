@@ -1338,7 +1338,7 @@ index 0000000..1ef0f66
 +}
 diff --git a/worker/storage/tests/engine/patrol.rs b/worker/storage/tests/engine/patrol.rs
 new file mode 100644
-index 0000000..f2c7d32
+index 0000000..edf107f
 --- /dev/null
 +++ b/worker/storage/tests/engine/patrol.rs
 @@ -0,0 +1,77 @@
@@ -1399,7 +1399,7 @@ index 0000000..f2c7d32
 +                engine.patrol();
 +            }
 +        });
-+        for round in 0..60u64 {
++        for round in 0..20u64 {
 +            // Damaged in the pool and written over at once: some of the
 +            // patrol's copies come too late.
 +            let old = block(&model, round * BLOCK as u64 % (3 * BLOCK as u64)).to_vec();

@@ -171,7 +171,26 @@ The table is one trial (`results/disk-trial-4-*`). Three more with earlier versi
 - **The patrol.** A machine reads the server's copy, so damage in the pool stays unseen until it is the only copy left. A background thread reads both copies of each disk in use, one segment of at most 64 MiB every 10 seconds. What the pool has wrong is written to it again from the server's copy. It checks the blocks that hold the checksums as well: where the pool's is damaged, the data it speaks for is written again with a new one.
 - **The cleaner.** virtax moves old data to free space, and would have given damaged data a new, valid checksum there. That path checks first.
 
-**What it costs.** A small read takes one microsecond more, and a small write 11. Reading a large file from end to end is where it shows, at 2.9 GB a second instead of 3.8.
+**For virtax as it is.** Most people will not run a changed virtax, so the same checks are also in one C file that needs nothing else, [`diskcheck/diskcheck.c`](diskcheck/diskcheck.c):
+
+```sh
+cc -O2 -pthread diskcheck/diskcheck.c -o diskcheck-built
+sudo ./diskcheck-built /var/lib/virtax/storage /var/lib/virtax/pool.img
+```
+
+It only reads, and can run beside a working virtax. It goes over every disk's log in both places, checks each write against virtax's own checksum, and says which byte of which disk is damaged and where a right copy is. With `--repair` it writes the right bytes back, after `systemctl stop virtax-worker virtax-storage`. It refuses while any process has the files open.
+
+| On virtax 0.1.30 as released, one after the other | The machine read | diskcheck found | The machine read after `--repair` |
+|---|---|---|---|
+| 500 blocks damaged on the server | 500 wrong, no error | 500 | 0 wrong |
+| 500 others damaged in the pool | 0 wrong: it reads the server's | 500 | 0 wrong, and the pool is whole again |
+| 500 others damaged in **both**, in different bits | 500 wrong, no error | 1,000 | **0 wrong** |
+
+The last row has no good copy to take. Where the two copies differ, one of them is right, and the checksum says which. A CRC is linear, so each place where they differ flips a known set of its 32 bits, and finding the right mix is solving 32 equations instead of trying every mix. It does this for up to 16 places in one write.
+
+Three clusters gave the same numbers (`runner/disk_check.py`, `results/diskcheck-trial-*`). It looked 15 times while the machine was writing, and called nothing damaged. It went over 1.2 GB in 5.5 seconds. 19 tests run on stores made byte by byte, also under the address and undefined behaviour sanitizers.
+
+**What the change costs.** A small read takes one microsecond more, and a small write 11. Reading a large file from end to end is where it shows, at 2.9 GB a second instead of 3.8.
 
 <details>
 <summary><b>All the costs</b></summary>
@@ -264,6 +283,7 @@ A program fits if undamaged copies of it draw the same thing on the same tic, so
 |---|---|
 | `patch/` | The change to `virtax-vmm`: one module and one hook. The change to virtax's storage server. The change to SQLite |
 | `guest/` | `stage.c`: a screen, a clock and a watcher for any program. `doom.c` and `bank.c`: the two programs |
+| `diskcheck/` | Checks and repairs the disks of virtax as released |
 | `runner/` | Starts copies, decides outcomes, packs recordings |
 | `web/` | The wall |
 | `clips/` | The moving pictures on this page |
@@ -272,7 +292,7 @@ A program fits if undamaged copies of it draw the same thing on the same tic, so
 
 ## What is new
 
-Written during the hackathon: the patch that wrecks a copy's memory and films it from the host, the change to virtax's disk reads with its 19 tests, the change to SQLite, the two guests, the runner, the experiments and the page.
+Written during the hackathon: the patch that wrecks a copy's memory and films it from the host, the change to virtax's disk reads with its 19 tests, diskcheck, the change to SQLite, the two guests, the runner, the experiments and the page.
 
 ## What is not new
 

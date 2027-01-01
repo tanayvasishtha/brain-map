@@ -31,6 +31,9 @@ struct Followed {
     ended: u16,
     /// What each chain that is not ended lets the device write, by its head.
     open: HashMap<u16, Vec<Range<u64>>>,
+    /// What any descriptor named when this queue was taken up. Requests end in any order,
+    /// so which of them were still open then cannot be told.
+    first: Vec<Range<u64>>,
 }
 
 pub struct Rings {
@@ -64,7 +67,8 @@ impl Rings {
             .map(|ring| {
                 let ended = self.get(ring.used + 2).unwrap_or(0);
                 // All that is published and not ended is found at the next look.
-                Followed { ring: *ring, published: ended, ended, open: HashMap::new() }
+                let first = (0..ring.size).flat_map(|head| self.chain(*ring, head).unwrap_or_default()).collect();
+                Followed { ring: *ring, published: ended, ended, open: HashMap::new(), first }
             })
             .collect();
     }
@@ -163,7 +167,7 @@ impl Rings {
             || self.past.iter().rev().take_while(|(look, _)| *look >= since).any(|(_, range)| over(range))
             || self.followed.iter().any(|queue| {
                 let used = queue.ring.used..queue.ring.used + 6 + 8 * u64::from(queue.ring.size);
-                over(&used) || queue.open.values().flatten().any(over)
+                over(&used) || queue.open.values().flatten().chain(&queue.first).any(over)
             })
     }
 

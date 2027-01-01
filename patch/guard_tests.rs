@@ -212,6 +212,24 @@ fn a_request_that_ends_and_whose_descriptor_is_used_again_is_left_alone() {
 }
 
 #[test]
+fn a_request_from_before_the_guard_is_left_alone() {
+    let others = Fake::default();
+    let machine = Machine::start(others.clone());
+    std::thread::sleep(Duration::from_millis(20));
+    // Two requests, and the second has ended first: the queue's numbers look as if the first had.
+    descriptor(&machine, TABLE, LEFT, 4096, WRITABLE);
+    descriptor(&machine, TABLE + 16, 0x5000, 4096, WRITABLE);
+    publish(&machine, 0);
+    publish(&machine, 1);
+    end(&machine, 1);
+    *lock(&others.0) = lock(&device().0).clone();
+    std::thread::sleep(Duration::from_millis(50));
+    machine.guest.write_obj(5u64, GuestAddress(LEFT)).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(machine.number(LEFT), 5);
+}
+
+#[test]
 fn a_device_busy_elsewhere_hides_no_damage() {
     let machine = Machine::start(device());
     descriptor(&machine, TABLE, 0x5000, 4096, WRITABLE);

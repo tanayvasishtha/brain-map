@@ -22,10 +22,11 @@ jobs:
       - if: matrix.which != 'plain'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - run: |
-          cd virtax; cargo test --release -p virtax-storage --test engine --no-run
-          bin=$(ls -t target/release/deps/engine-* | grep -v '\.d$' | head -1); cd worker/storage
+          cd virtax; bin=$(cargo test --release -p virtax-storage --test engine --no-run 2>&1 | grep -oE 'target/release/deps/engine-[0-9a-f]+' | tail -1)
+          bin=$PWD/$bin; ls -l $bin; cd worker/storage
           name=follow::a_place_kept_for_a_put_and_found_again_as_another_segment_of_the_same_layer_is_another_life
-          # 8 at once on 4 processors, as the whole suite would load them.
-          one() { timeout 200 $1 --exact $2 > one-$3.txt 2>&1 && echo ok || { echo FAILED; grep -a -A2 'left:' one-$3.txt | head -2; }; }
-          export -f one; seq 120 | xargs -P 8 -I{} bash -c "one ../../$bin $name {}" > all.txt
-          echo "RESULT failed $(grep -c FAILED all.txt) of $(grep -cE '^(ok|FAILED)$' all.txt)"; sort all.txt | uniq -c
+          export CARGO_MANIFEST_DIR=$PWD
+          $bin --exact $name | tail -30 || true
+          one() { timeout 200 $1 --exact $2 > one-$3.txt 2>&1 && echo ok || { echo FAILED; grep -a -A1 'left:' one-$3.txt | tr '\n' ' ' | head -c 100; echo; }; }
+          export -f one; seq 120 | xargs -P 8 -I{} bash -c "one $bin $name {}" > all.txt
+          echo "RESULT failed $(grep -c FAILED all.txt) of $(grep -cE '^(ok|FAILED)$' all.txt)"; sort all.txt | uniq -c; grep -L 'test result: ok' one-*.txt | head -1 | xargs -r tail -n 20

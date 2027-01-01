@@ -1,6 +1,28 @@
+diff --git a/worker/storage/src/engine/disk.rs b/worker/storage/src/engine/disk.rs
+index 390d751..fc1829d 100644
+--- a/worker/storage/src/engine/disk.rs
++++ b/worker/storage/src/engine/disk.rs
+@@ -8,6 +8,7 @@ use super::cluster::{LayerName, VolumeName};
+ use super::extents::{Piece, Place};
+ use super::layer::{AppendError, Layer, Write};
+ use super::store::{Came, StoreError};
++use super::sums::Missing;
+ use super::{DiskError, SECTOR};
+ 
+ #[derive(Debug, Clone, PartialEq, Eq)]
+@@ -394,6 +395,7 @@ impl Disk {
+                             &mut |_, _| {},
+                         )?,
+                     }
++                    layer.checked(place, &mut into[offset..offset + len], Missing::Leave)?;
+                 }
+                 Step::Zero { offset, len } => into[offset..offset + len].fill(0),
+             }
+diff --git a/worker/storage/src/engine/layer.rs b/worker/storage/src/engine/layer.rs
+index d4723fa..2f9770f 100644
 --- a/worker/storage/src/engine/layer.rs
 +++ b/worker/storage/src/engine/layer.rs
-@@ -15,6 +15,7 @@
+@@ -15,6 +15,7 @@ use super::format::{
  use super::place::{PoolPlace, Stream, flush_all};
  use super::shared::Shared;
  use super::store::{LayerStore, StoreError};
@@ -8,7 +30,7 @@
  
  /// How long the log a follower has not read is kept after it last said how
  /// far it read: a move tells it every round, so a move called off or ended
-@@ -68,6 +69,7 @@
+@@ -68,6 +69,7 @@ pub struct Layer {
      pub tag: u64,
      pub store: Arc<LayerStore>,
      map: RwLock<ExtentMap>,
@@ -16,7 +38,7 @@
      log: Mutex<Log>,
      /// The log's tail with no place, as the last append or look left it: for
      /// a look that finds the log held (see `Layer::unplaced_tail_seen`).
-@@ -798,6 +800,7 @@
+@@ -803,6 +805,7 @@ impl Layer {
              name,
              store,
              map: RwLock::new(map),
@@ -24,21 +46,58 @@
              log: Mutex::new(log),
              tail_seen: std::sync::atomic::AtomicU64::new(0),
              changed: Condvar::new(),
-@@ -2482,6 +2485,13 @@
+@@ -986,6 +989,35 @@ impl Layer {
+             .unwrap_or_else(|poisoned| poisoned.into_inner())
+     }
+ 
++    /// How far a layer that takes writes is pushed: none for any other.
++    pub(super) fn live_pushed(&self) -> Option<u64> {
++        let log = self.log();
++        (log.phase == Phase::Live && !log.dropped && !log.released).then_some(log.pushed)
++    }
++
++    /// The segments the map reaches.
++    pub(super) fn live_segments(&self) -> Vec<u32> {
++        let map = self
++            .map
++            .read()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        map.live().keys().copied().collect()
++    }
++
++    /// What the map reaches from `cursor` to `to` in the log, a piece of it,
++    /// and where the next begins.
++    pub(super) fn placed_from(
++        &self,
++        cursor: (u64, u64),
++        to: u64,
++    ) -> (Vec<super::extents::Extent>, Option<(u64, u64)>) {
++        let map = self
++            .map
++            .read()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        map.extents_placed_from(cursor, to, CLEAN_LOOKUP_PIECE)
++    }
++
+     /// Appends again at the log's end each run in `runs`, whose bytes lie in
+     /// `data` from its offset, for the sectors whose map still sends them to
+     /// the run's place: what was written over since is left as it is. Answers
+@@ -2487,6 +2519,14 @@ impl Layer {
          }
          let at = log.end;
          self.store.write_local(at, &batch)?;
-+        let mut offset = at + BLOCK_U64;
++        let ordinal = self.store.ordinal(at);
++        let mut within = at % self.store.segment_size() + BLOCK_U64;
 +        for (write, entry) in writes.iter().zip(&descriptor.entries) {
 +            if let (Write::Data { data, .. }, EntryKind::Data { crc }) = (write, &entry.kind) {
-+                self.sums.wrote(offset, data, *crc);
-+                offset += data.len() as u64;
++                self.sums.wrote(ordinal, within, data, *crc);
++                within += data.len() as u64;
 +            }
 +        }
          {
              let mut map = self
                  .map
-@@ -4838,6 +4848,8 @@
+@@ -4855,6 +4895,8 @@ fn clean_segment(
                      &mut data[offset..],
                      layer.pushed_where_failed(),
                  )?;
@@ -47,43 +106,35 @@
              }
              moving.push(Moving {
                  sector: run.sector + done,
-@@ -4956,6 +4968,7 @@
+@@ -4973,6 +5015,7 @@ fn give_back(shared: &Arc<Shared>, layer: &Arc<Layer>) {
          match layer.store.give_back(ordinal) {
              Ok(place) => {
                  layer.given_back().insert(ordinal);
-+                layer.sums.forget(ordinal, shared.segment);
++                layer.sums.forget(ordinal);
                  given.push(ordinal);
                  segments.extend(place.map(|place| ((place.name, place.at), ordinal)));
              }
-@@ -5032,6 +5045,7 @@
+@@ -5049,6 +5092,7 @@ fn give_back_unreached(shared: &Shared, layer: &Layer) {
          match layer.store.give_back(ordinal) {
              Ok(place) => {
                  layer.given_back().insert(ordinal);
-+                layer.sums.forget(ordinal, shared.segment);
++                layer.sums.forget(ordinal);
                  segments.extend(place.map(|place| ((place.name, place.at), ordinal)));
              }
              Err(error) => {
---- a/worker/storage/src/engine/disk.rs
-+++ b/worker/storage/src/engine/disk.rs
-@@ -8,6 +8,7 @@
- use super::extents::{Piece, Place};
- use super::layer::{AppendError, Layer, Write};
- use super::store::{Came, StoreError};
-+use super::sums::Missing;
- use super::{DiskError, SECTOR};
- 
- #[derive(Debug, Clone, PartialEq, Eq)]
-@@ -377,6 +378,7 @@
-                             &mut |_, _| {},
-                         )?,
-                     }
-+                    layer.checked(place, &mut into[offset..offset + len], Missing::Leave)?;
-                 }
-                 Step::Zero { offset, len } => into[offset..offset + len].fill(0),
-             }
+diff --git a/worker/storage/src/engine/mod.rs b/worker/storage/src/engine/mod.rs
+index 2cd1848..18ac6e0 100644
 --- a/worker/storage/src/engine/mod.rs
 +++ b/worker/storage/src/engine/mod.rs
-@@ -19,6 +19,7 @@
+@@ -10,6 +10,7 @@ pub use format::{BLOCK, SegmentHeader, SegmentKind};
+ mod import;
+ mod layer;
+ mod memory;
++mod patrol;
+ mod pieces;
+ mod pin;
+ mod place;
+@@ -19,6 +20,7 @@ pub mod serving;
  mod shared;
  mod state;
  mod store;
@@ -91,9 +142,293 @@
  mod usage;
  
  use std::collections::HashMap;
+@@ -54,6 +56,7 @@ pub use layer::hold_whole_under;
+ #[cfg(feature = "testing")]
+ pub use layer::set_aside_cleaning_for;
+ pub use layer::{KEPT_FOR_FOLLOWER_MOST, LOG_BOUND_PERCENT, LogStats};
++pub use patrol::Patrolled;
+ pub use place::{Readability, readability};
+ pub use pool::{FilePool, LetGo, PoolFailure, PoolIo, ReadDone, WriteDone};
+ pub use room::RoomKept;
+diff --git a/worker/storage/src/engine/patrol.rs b/worker/storage/src/engine/patrol.rs
+new file mode 100644
+index 0000000..8abd6d4
+--- /dev/null
++++ b/worker/storage/src/engine/patrol.rs
+@@ -0,0 +1,268 @@
++//! Reads the pool's copy of the live layers before it is needed.
++//!
++//! A live layer's log is read from this worker's copy, so damage in the
++//! pool's is not seen until that copy is gone, when nothing is left to put it
++//! right from. The patrol reads both, a segment at a time, and checks them.
++//! Data the worker's copy has wrong is written again from the pool, as a read
++//! does it. Data the pool has wrong is appended again at the log's end, as the
++//! cleaner moves it, and reaches the pool with the push: a place in the pool is
++//! never written over, since by then it may be another layer's.
++
++use std::sync::{Arc, Weak};
++use std::time::Duration;
++
++use super::cluster::LayerName;
++use super::engine::Engine;
++use super::extents::Extent;
++use super::layer::{AppendError, CopyFor, Layer, Moving};
++use super::store::StoreError;
++use super::sums::{Found, Missing};
++
++/// How long the patrol rests after each segment: at most 64 MiB is read of
++/// each copy in this long.
++const REST: Duration = Duration::from_secs(10);
++/// The most read at once of each copy.
++const STEP: u64 = 256 << 10;
++
++/// What a patrol came upon.
++#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
++pub struct Patrolled {
++    /// The bytes of the log that were checked.
++    pub checked: u64,
++    /// The blocks the pool had wrong, and that were written to it again.
++    pub moved: u64,
++    /// The blocks neither copy has right.
++    pub lost: u64,
++}
++
++impl Patrolled {
++    fn add(&mut self, other: Patrolled) {
++        self.checked += other.checked;
++        self.moved += other.moved;
++        self.lost += other.lost;
++    }
++}
++
++/// Blocks to append again: where each goes, and their bytes.
++#[derive(Default)]
++struct Again {
++    moving: Vec<Moving>,
++    data: Vec<u8>,
++}
++
++impl Layer {
++    /// Checks what the map reaches in segment `ordinal`, of `segment` bytes,
++    /// here and in the pool.
++    fn patrol(&self, ordinal: u32, segment: u64) -> Result<Patrolled, AppendError> {
++        let from = u64::from(ordinal) * segment;
++        let mut seen = Patrolled::default();
++        let mut cursor = Some((from, 0));
++        while let Some(at) = cursor {
++            let (extents, next) = self.placed_from(at, from + segment);
++            for extent in extents {
++                let mut done = 0;
++                while done < extent.sectors {
++                    let sectors = (extent.sectors - done).min(STEP / 512);
++                    self.patrol_step(&extent, done, sectors, &mut seen)?;
++                    done += sectors;
++                }
++            }
++            cursor = next;
++        }
++        Ok(seen)
++    }
++
++    fn patrol_step(
++        &self,
++        extent: &Extent,
++        done: u64,
++        sectors: u64,
++        seen: &mut Patrolled,
++    ) -> Result<(), AppendError> {
++        let Some(place) = extent.place.map(|place| place + done * 512) else {
++            return Ok(());
++        };
++        let again = {
++            // No segment is given back while this is held.
++            let _reading = self.reading();
++            let end = place + sectors * 512;
++            if self.live_pushed().is_none_or(|pushed| pushed < end)
++                || self.store.place(self.store.ordinal(place)).is_none()
++            {
++                return Ok(());
++            }
++            self.compare(place, extent.sector + done, end, seen)?
++        };
++        if again.moving.is_empty() {
++            return Ok(());
++        }
++        let moved = self.relocate(&again.moving, &again.data, CopyFor::Cleaning)?;
++        // None: the pool is short of room, and the next pass tries again.
++        if moved.is_some_and(|bytes| bytes > 0) {
++            seen.moved += again.moving.len() as u64;
++            tracing::warn!(layer = %self.name, at = place, blocks = again.moving.len(), "data of the pool's copy did not match its checksum and is written to the pool again from this worker's");
++        }
++        Ok(())
++    }
++
++    /// Checks the log from `place` to `end`, which the map sends the sectors
++    /// from `sector` to, and gathers what the pool has wrong.
++    fn compare(
++        &self,
++        place: u64,
++        sector: u64,
++        end: u64,
++        seen: &mut Patrolled,
++    ) -> Result<Again, StoreError> {
++        let mut again = Again::default();
++        let mut pooled = vec![0; (end - place) as usize];
++        self.store.read_pooled(place, &mut pooled)?;
++        let mut at = place;
++        while at < end {
++            let run = match self.run_at(at, Missing::Read)? {
++                Found::Run(run) => run,
++                Found::Damaged(hole_end) => {
++                    seen.lost += 1;
++                    at = hole_end;
++                    continue;
++                }
++                Found::NotHere(_) | Found::Nothing => return Ok(again),
++            };
++            while at < end.min(run.end()) {
++                let (block, block_end, sum) = run.block(at);
++                let to = block_end.min(end);
++                seen.checked += to - at;
++                let right = match sum {
++                    Some(sum) => self.right_in_both(block, block_end, sum, place, &pooled),
++                    None => Err(StoreError::Damaged(block)),
++                };
++                match right {
++                    Ok(None) => {}
++                    Ok(Some(right)) => {
++                        again.moving.push(Moving {
++                            sector: sector + (at - place) / 512,
++                            sectors: (to - at) / 512,
++                            from: at,
++                            offset: again.data.len(),
++                        });
++                        let part = (at - block) as usize..(to - block) as usize;
++                        again.data.extend_from_slice(&right[part]);
++                    }
++                    Err(StoreError::Damaged(_)) => seen.lost += 1,
++                    Err(error) => return Err(error),
++                }
++                at = to;
++            }
++        }
++        Ok(again)
++    }
++
++    /// Checks a block here, putting it right from the pool where it is wrong,
++    /// and in the pool, of which `pooled` was read from `place`. Answers its
++    /// bytes if the pool has them wrong.
++    fn right_in_both(
++        &self,
++        block: u64,
++        block_end: u64,
++        sum: u32,
++        place: u64,
++        pooled: &[u8],
++    ) -> Result<Option<Vec<u8>>, StoreError> {
++        let right = self.right(block, (block_end - block) as usize, sum)?;
++        let pool_right = match block >= place && block_end <= place + pooled.len() as u64 {
++            true => pooled[(block - place) as usize..(block_end - place) as usize] == right,
++            false => {
++                let mut all = vec![0; right.len()];
++                self.store.read_pooled(block, &mut all)?;
++                all == right
++            }
++        };
++        Ok((!pool_right).then_some(right))
++    }
++}
++
++impl Engine {
++    /// Checks every live layer once, without a rest.
++    pub fn patrol(&self) -> Patrolled {
++        let mut seen = Patrolled::default();
++        let mut after = None;
++        while let Some((step, now)) = self.patrol_next(after.as_ref()) {
++            seen.add(now);
++            after = Some(step);
++        }
++        seen
++    }
++
++    /// Checks the segment that comes after `after`, in the order of the live
++    /// layers' names: none after the last.
++    fn patrol_next(
++        &self,
++        after: Option<&(LayerName, u32)>,
++    ) -> Option<((LayerName, u32), Patrolled)> {
++        let (layer, ordinal) = self
++            .open_layers()
++            .into_iter()
++            .filter(|layer| layer.live_pushed().is_some())
++            .filter(|layer| after.is_none_or(|(name, _)| layer.name >= *name))
++            .find_map(|layer| {
++                let past = after
++                    .filter(|(name, _)| *name == layer.name)
++                    .map(|(_, ordinal)| *ordinal);
++                let next = layer
++                    .live_segments()
++                    .into_iter()
++                    .find(|ordinal| past.is_none_or(|past| *ordinal > past))?;
++                Some((layer, next))
++            })?;
++        let seen = match layer.patrol(ordinal, self.shared.segment) {
++            Ok(seen) => seen,
++            Err(AppendError::Sealed | AppendError::Ended) => Patrolled::default(),
++            Err(AppendError::Store(error)) => {
++                tracing::warn!(layer = %layer.name, ordinal, %error, "a segment was not patrolled: the next pass tries it again");
++                Patrolled::default()
++            }
++        };
++        Some(((layer.name.clone(), ordinal), seen))
++    }
++
++    /// Patrols the live layers on a thread of its own until the engine stops.
++    pub fn keep_patrol(engine: &Arc<Engine>) {
++        let weak = Arc::downgrade(engine);
++        engine
++            .shared
++            .spawn("virtax-patrol".to_owned(), move || keep_patrol(&weak));
++    }
++}
++
++fn keep_patrol(engine: &Weak<Engine>) {
++    let mut after = None;
++    let mut pass = Patrolled::default();
++    loop {
++        let Some(running) = engine.upgrade() else {
++            return;
++        };
++        let shared = Arc::clone(&running.shared);
++        match running.patrol_next(after.as_ref()) {
++            Some((step, seen)) => {
++                pass.add(seen);
++                after = Some(step);
++            }
++            None => {
++                if pass.moved + pass.lost > 0 {
++                    tracing::info!(
++                        checked = pass.checked,
++                        moved = pass.moved,
++                        lost = pass.lost,
++                        "the patrol went over every live layer"
++                    );
++                }
++                after = None;
++                pass = Patrolled::default();
++            }
++        }
++        drop(running);
++        if shared.pause(REST) {
++            return;
++        }
++    }
++}
+diff --git a/worker/storage/src/engine/store.rs b/worker/storage/src/engine/store.rs
+index 15d4811..8d740ca 100644
 --- a/worker/storage/src/engine/store.rs
 +++ b/worker/storage/src/engine/store.rs
-@@ -119,6 +119,8 @@
+@@ -119,6 +119,8 @@ pub enum StoreError {
      NoSegment(u64),
      #[error("the store of fetched chunks has stopped")]
      Stopped,
@@ -102,10 +437,14 @@
  }
  
  fn io(what: impl Into<String>) -> impl FnOnce(io::Error) -> StoreError {
-@@ -1205,6 +1207,11 @@
+@@ -1218,6 +1220,15 @@ impl LayerStore {
          }
      }
  
++    pub(super) fn chunk_size(&self) -> u64 {
++        self.chunk
++    }
++
 +    /// Whether the log's bytes at `at` are in this worker's copy.
 +    pub(super) fn is_here(&self, at: u64) -> bool {
 +        at >= self.local_from() || self.has(at / self.chunk)
@@ -114,7 +453,7 @@
      fn has(&self, chunk: u64) -> bool {
          let have = self.have.read().unwrap_or_else(PoisonError::into_inner);
          have.get((chunk / 64) as usize)
-@@ -2099,7 +2106,7 @@
+@@ -2112,7 +2123,7 @@ impl LayerStore {
      }
  
      /// Reads `into` from the pool's place of the log at `at`, kept nowhere.
@@ -123,9 +462,12 @@
          let place = self
              .place(self.ordinal(at))
              .ok_or(StoreError::NoSegment(at))?;
+diff --git a/worker/storage/src/engine/sums.rs b/worker/storage/src/engine/sums.rs
+new file mode 100644
+index 0000000..1702db6
 --- /dev/null
 +++ b/worker/storage/src/engine/sums.rs
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,616 @@
 +//! Checks what is read of a layer's log against the checksums its batches
 +//! were written with.
 +//!
@@ -138,41 +480,60 @@
 +//! A read asks nothing more of the pool than it did: what is still on its way
 +//! from there is checked by the reads that find it here. The cleaner checks
 +//! all it moves, wherever it lies.
++//!
++//! Lock order: a segment's checksums are locked under the log, never the other
++//! way round.
 +
 +use std::collections::BTreeMap;
-+use std::sync::{Arc, Mutex, PoisonError, RwLock};
++use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 +
 +use super::format::{BLOCK, BLOCK_U64, Descriptor, EntryKind, data_crc};
 +use super::layer::Layer;
 +use super::store::StoreError;
 +
-+#[derive(Clone)]
-+enum Sum {
-+    /// Of the whole run, as its descriptor says it.
-+    Run(u32),
-+    /// Of each block, once the run was read whole and matched.
-+    Blocks(Arc<[u32]>),
-+}
++/// How much of the log is read at once to find descriptors in.
++const WINDOW: u64 = 64 << 10;
 +
-+#[derive(Clone)]
-+struct Run {
-+    len: u64,
-+    sum: Sum,
-+}
++/// The most blocks of a run that may differ between the two copies for the
++/// right ones to be told by the run's checksum. Each more doubles the odds,
++/// one in a million at this many, that a wrong choice matches it.
++const MOST_UNLIKE: usize = 12;
 +
 +#[derive(Default)]
 +pub struct Sums {
-+    /// By where the run's data starts in the log.
-+    runs: RwLock<BTreeMap<u64, Run>>,
-+    /// How far the descriptors of each segment were read.
-+    walked: Mutex<BTreeMap<u32, Walked>>,
++    segments: RwLock<BTreeMap<u32, Arc<Mutex<Segment>>>>,
 +}
 +
-+struct Walked {
-+    /// Where the next descriptor is.
++/// What is known of one segment of the log.
++#[derive(Default)]
++struct Segment {
++    /// In the order they lie in.
++    runs: Vec<Run>,
++    /// The checksums of the blocks of every run that has [`Known::Blocks`].
++    blocks: Vec<u32>,
++    /// Where the next descriptor to read is, from the segment's start.
 +    next: u64,
 +    /// The batch before it.
 +    before: Option<u64>,
++    /// What lay under a descriptor that no copy has whole.
++    holes: Vec<(u64, u64)>,
++}
++
++/// A run of data: where it starts in the segment and how long it is, in
++/// sectors, and what is known of it.
++#[derive(Clone, Copy)]
++struct Run {
++    at: u32,
++    sectors: u32,
++    known: Known,
++}
++
++#[derive(Clone, Copy)]
++enum Known {
++    /// The checksum of all of it, as its descriptor says it.
++    Whole(u32),
++    /// Where the checksums of its blocks begin.
++    Blocks(u32),
 +}
 +
 +/// What to do about bytes of the log that are not in this worker's copy.
@@ -184,88 +545,192 @@
 +    Read,
 +}
 +
-+enum Found {
-+    Run(u64, u64, Arc<[u32]>),
++pub(super) enum Found {
++    Run(Checked),
 +    /// The run, up to where it ends, is not all here.
 +    NotHere(u64),
++    /// No copy can be checked, up to there.
++    Damaged(u64),
 +    Nothing,
 +}
 +
-+fn of_blocks(data: &[u8]) -> Arc<[u32]> {
-+    data.chunks(BLOCK).map(data_crc).collect()
++/// A run of data, and the checksums of its blocks: none for one that neither
++/// copy is known to have right.
++pub(super) struct Checked {
++    start: u64,
++    end: u64,
++    sums: Vec<Option<u32>>,
++}
++
++impl Checked {
++    pub(super) fn end(&self) -> u64 {
++        self.end
++    }
++
++    /// The block that holds `at`: where it starts and ends, and its checksum.
++    pub(super) fn block(&self, at: u64) -> (u64, u64, Option<u32>) {
++        let index = (at - self.start) / BLOCK_U64;
++        let block = self.start + index * BLOCK_U64;
++        let end = (block + BLOCK_U64).min(self.end);
++        (block, end, self.sums[index as usize])
++    }
++}
++
++fn of_blocks(data: &[u8]) -> impl Iterator<Item = u32> {
++    data.chunks(BLOCK).map(data_crc)
++}
++
++fn sectors(bytes: u64) -> u32 {
++    (bytes / 512) as u32
++}
++
++fn held(segment: &Mutex<Segment>) -> MutexGuard<'_, Segment> {
++    segment.lock().unwrap_or_else(PoisonError::into_inner)
 +}
 +
 +impl Sums {
-+    /// Data now written at `at`, with the checksum of all of it: told before
-+    /// the map sends a read there.
-+    pub fn wrote(&self, at: u64, data: &[u8], crc: u32) {
-+        let blocks = match data.len() <= BLOCK {
-+            true => Arc::from([crc]),
-+            false => of_blocks(data),
++    fn segment(&self, ordinal: u32) -> Arc<Mutex<Segment>> {
++        let segments = self.segments.read().unwrap_or_else(PoisonError::into_inner);
++        if let Some(segment) = segments.get(&ordinal) {
++            return Arc::clone(segment);
++        }
++        drop(segments);
++        let mut segments = self
++            .segments
++            .write()
++            .unwrap_or_else(PoisonError::into_inner);
++        Arc::clone(segments.entry(ordinal).or_default())
++    }
++
++    /// Data now written at `within` of segment `ordinal`, with the checksum of
++    /// all of it: told before the map sends a read there.
++    pub fn wrote(&self, ordinal: u32, within: u64, data: &[u8], crc: u32) {
++        let segment = self.segment(ordinal);
++        let mut segment = held(&segment);
++        let at = sectors(within);
++        // The log only grows: what was known from here on was of a tail that
++        // is no more.
++        let kept = segment.runs.partition_point(|run| run.at < at);
++        segment.runs.truncate(kept);
++        let known = match data.len() <= BLOCK {
++            true => Known::Whole(crc),
++            false => segment.keep(of_blocks(data)),
 +        };
-+        let len = data.len() as u64;
-+        let mut runs = self.runs.write().unwrap_or_else(PoisonError::into_inner);
-+        let stale: Vec<u64> = runs.range(at..at + len).map(|(at, _)| *at).collect();
-+        for at in stale {
-+            runs.remove(&at);
-+        }
-+        let sum = Sum::Blocks(blocks);
-+        runs.insert(at, Run { len, sum });
++        segment.runs.push(Run {
++            at,
++            sectors: sectors(data.len() as u64),
++            known,
++        });
 +    }
 +
-+    /// Segment `ordinal`, of `segment` bytes, is given back.
-+    pub fn forget(&self, ordinal: u32, segment: u64) {
-+        let from = u64::from(ordinal) * segment;
-+        let mut runs = self.runs.write().unwrap_or_else(PoisonError::into_inner);
-+        let gone: Vec<u64> = runs
-+            .range(from..from + segment)
-+            .map(|(at, _)| *at)
-+            .collect();
-+        for at in gone {
-+            runs.remove(&at);
-+        }
-+        drop(runs);
-+        let mut walked = self.walked.lock().unwrap_or_else(PoisonError::into_inner);
-+        walked.remove(&ordinal);
++    /// Segment `ordinal` is given back.
++    pub fn forget(&self, ordinal: u32) {
++        self.segments
++            .write()
++            .unwrap_or_else(PoisonError::into_inner)
++            .remove(&ordinal);
++    }
++}
++
++impl Segment {
++    fn keep(&mut self, sums: impl Iterator<Item = u32>) -> Known {
++        let first = self.blocks.len() as u32;
++        self.blocks.extend(sums);
++        Known::Blocks(first)
 +    }
 +
-+    fn at(&self, at: u64) -> Option<(u64, Run)> {
-+        let runs = self.runs.read().unwrap_or_else(PoisonError::into_inner);
-+        let (start, run) = runs.range(..=at).next_back()?;
-+        (at < start + run.len).then(|| (*start, run.clone()))
++    fn run_at(&self, within: u64) -> Option<usize> {
++        let at = sectors(within);
++        let index = self
++            .runs
++            .partition_point(|run| run.at <= at)
++            .checked_sub(1)?;
++        let run = self.runs[index];
++        (at < run.at + run.sectors).then_some(index)
 +    }
++
++    fn hole_at(&self, within: u64) -> Option<u64> {
++        let (_, end) = self
++            .holes
++            .iter()
++            .find(|(from, to)| (*from..*to).contains(&within))?;
++        Some(*end)
++    }
++
++    /// The checksums of the blocks of a run, if they are known.
++    fn known(&self, run: Run) -> Result<Vec<Option<u32>>, u32> {
++        let blocks = (run.sectors as usize * 512).div_ceil(BLOCK);
++        match run.known {
++            Known::Whole(crc) if blocks == 1 => Ok(vec![Some(crc)]),
++            Known::Whole(crc) => Err(crc),
++            Known::Blocks(first) => {
++                let sums = &self.blocks[first as usize..][..blocks];
++                Ok(sums.iter().copied().map(Some).collect())
++            }
++        }
++    }
++
++    /// Takes in the runs of a batch whose data starts at `data`. What was
++    /// appended since this server opened the layer is known already.
++    fn learn(&mut self, descriptor: &Descriptor, mut data: u64) {
++        for entry in &descriptor.entries {
++            if let EntryKind::Data { crc } = entry.kind {
++                let at = sectors(data);
++                let index = self.runs.partition_point(|run| run.at < at);
++                if self.runs.get(index).is_none_or(|run| run.at != at) {
++                    let run = Run {
++                        at,
++                        sectors: entry.sectors,
++                        known: Known::Whole(crc),
++                    };
++                    self.runs.insert(index, run);
++                }
++                data += u64::from(entry.sectors) * 512;
++            }
++        }
++    }
++}
++
++/// How a walk over a segment's descriptors ended.
++enum Walked {
++    There,
++    /// What it had to read is not in this worker's copy.
++    NotHere,
++    /// The descriptor before the data asked for is whole in no copy.
++    Damaged,
++}
++
++/// A piece of the log that was read to find descriptors in.
++#[derive(Default)]
++struct Window {
++    at: u64,
++    bytes: Vec<u8>,
 +}
 +
 +impl Layer {
 +    /// Checks `data`, just read from `place` of the log, and puts right what
 +    /// of it this worker's copy has wrong and the pool has right.
-+    pub fn checked(
-+        &self,
-+        place: u64,
-+        data: &mut [u8],
-+        missing: Missing,
-+    ) -> Result<(), StoreError> {
++    pub fn checked(&self, place: u64, data: &mut [u8], missing: Missing) -> Result<(), StoreError> {
 +        let end = place + data.len() as u64;
 +        let mut at = place;
 +        while at < end {
-+            let (start, len, sums) = match self.run_at(at, missing)? {
-+                Found::Run(start, len, sums) => (start, len, sums),
++            let run = match self.run_at(at, missing)? {
++                Found::Run(run) => run,
 +                Found::NotHere(run_end) => {
 +                    at = run_end;
 +                    continue;
 +                }
++                Found::Damaged(_) => return Err(self.damaged(at)),
 +                Found::Nothing => {
 +                    tracing::warn!(layer = %self.name, at, "a read of the log has no checksum to be checked against");
 +                    return Ok(());
 +                }
 +            };
-+            let run_end = start + len;
-+            let mut block = start + (at - start) / BLOCK_U64 * BLOCK_U64;
-+            while block < end.min(run_end) {
-+                let block_end = (block + BLOCK_U64).min(run_end);
-+                let sum = sums[((block - start) / BLOCK_U64) as usize];
-+                let (from, to) = (block.max(place), block_end.min(end));
++            while at < end.min(run.end()) {
++                let (block, block_end, sum) = run.block(at);
++                let (from, to) = (at, block_end.min(end));
 +                let asked = (from - place) as usize..(to - place) as usize;
++                let sum = sum.ok_or_else(|| self.damaged(block))?;
 +                // A read of part of a block is checked by reading all of it.
 +                let right = match (from, to) == (block, block_end) {
 +                    true => data_crc(&data[asked.clone()]) == sum,
@@ -276,16 +741,20 @@
 +                    data[asked]
 +                        .copy_from_slice(&right[(from - block) as usize..(to - block) as usize]);
 +                }
-+                block = block_end;
++                at = to;
 +            }
-+            at = run_end;
 +        }
 +        Ok(())
 +    }
 +
++    fn damaged(&self, at: u64) -> StoreError {
++        tracing::error!(layer = %self.name, at, "data of the log does not match its checksum, here or in the pool: the read fails");
++        StoreError::Damaged(at)
++    }
++
 +    /// The bytes at `at` that match `sum`: this worker's, or else the pool's,
 +    /// which are then written over this worker's.
-+    fn right(&self, at: u64, len: usize, sum: u32) -> Result<Vec<u8>, StoreError> {
++    pub(super) fn right(&self, at: u64, len: usize, sum: u32) -> Result<Vec<u8>, StoreError> {
 +        let mut data = vec![0; len];
 +        self.store
 +            .read_through(at, &mut data, self.pushed_where_failed())?;
@@ -294,8 +763,7 @@
 +        }
 +        let pooled = self.store.read_pooled(at, &mut data);
 +        if pooled.is_err() || data_crc(&data) != sum {
-+            tracing::error!(layer = %self.name, at, len, "data of the log does not match its checksum, here or in the pool: the read fails");
-+            return Err(StoreError::Damaged(at));
++            return Err(self.damaged(at));
 +        }
 +        if self.store.is_here(at) && self.store.is_here(at + len as u64 - 1) {
 +            self.store.write_local(at, &data)?;
@@ -304,135 +772,363 @@
 +        Ok(data)
 +    }
 +
-+    /// The run of data that holds `at`, and the checksum of each of its blocks.
-+    fn run_at(&self, at: u64, missing: Missing) -> Result<Found, StoreError> {
-+        let found = match self.sums.at(at) {
-+            Some(found) => Some(found),
-+            None => {
-+                if !self.walk_to(at, missing) {
-+                    return Ok(Found::NotHere(u64::MAX));
++    /// The run of data that holds `at`.
++    pub(super) fn run_at(&self, at: u64, missing: Missing) -> Result<Found, StoreError> {
++        let ordinal = self.store.ordinal(at);
++        let first = u64::from(ordinal) * self.store.segment_size();
++        // Asked before the segment is locked: it may lock the log.
++        let pushed = self.pushed_where_failed();
++        let segment = self.sums.segment(ordinal);
++        let (run, crc) = {
++            let mut segment = held(&segment);
++            let mut found = segment.run_at(at - first);
++            if found.is_none() {
++                if let Some(end) = segment.hole_at(at - first) {
++                    return Ok(Found::Damaged(first + end));
 +                }
-+                self.sums.at(at)
++                match self.walk_to(&mut segment, first, at, missing, pushed) {
++                    Walked::There => {}
++                    Walked::NotHere => return Ok(Found::NotHere(u64::MAX)),
++                    Walked::Damaged => return Ok(Found::Damaged(at + 512)),
++                }
++                if let Some(end) = segment.hole_at(at - first) {
++                    return Ok(Found::Damaged(first + end));
++                }
++                found = segment.run_at(at - first);
++            }
++            let Some(index) = found else {
++                return Ok(Found::Nothing);
++            };
++            let run = segment.runs[index];
++            match segment.known(run) {
++                Ok(sums) => return Ok(Found::Run(run.checked(first, sums))),
++                Err(crc) => (run, crc),
 +            }
 +        };
-+        let Some((start, run)) = found else {
-+            return Ok(Found::Nothing);
-+        };
-+        let crc = match run.sum {
-+            Sum::Blocks(blocks) => return Ok(Found::Run(start, run.len, blocks)),
-+            Sum::Run(crc) => crc,
-+        };
-+        let here = self.store.is_here(start) && self.store.is_here(start + run.len - 1);
++        let (start, len) = (
++            first + u64::from(run.at) * 512,
++            u64::from(run.sectors) * 512,
++        );
++        let here = self.store.is_here(start) && self.store.is_here(start + len - 1);
 +        if missing == Missing::Leave && !here {
-+            return Ok(Found::NotHere(start + run.len));
++            return Ok(Found::NotHere(start + len));
 +        }
-+        let blocks = of_blocks(&self.right(start, run.len as usize, crc)?);
-+        let mut runs = self
-+            .sums
-+            .runs
-+            .write()
-+            .unwrap_or_else(PoisonError::into_inner);
-+        if let Some(kept) = runs.get_mut(&start)
-+            && kept.len == run.len
-+        {
-+            kept.sum = Sum::Blocks(Arc::clone(&blocks));
++        let sums = self.blocks_of(start, len as usize, crc, pushed)?;
++        if let Some(all) = sums.iter().copied().collect::<Option<Vec<u32>>>() {
++            let mut segment = held(&segment);
++            if let Some(index) = segment.run_at(u64::from(run.at) * 512)
++                && let Known::Whole(now) = segment.runs[index].known
++                && now == crc
++            {
++                segment.runs[index].known = segment.keep(all.into_iter());
++            }
 +        }
-+        Ok(Found::Run(start, run.len, blocks))
++        Ok(Found::Run(run.checked(first, sums)))
 +    }
 +
-+    /// Reads the descriptors of `at`'s segment up to the batch that holds
-+    /// `at`, for the checksums of what was written before this storage server
-+    /// opened the layer. Answers whether all it needed was there to be read.
-+    fn walk_to(&self, at: u64, missing: Missing) -> bool {
-+        let segment = self.store.segment_size();
-+        let ordinal = self.store.ordinal(at);
-+        let first = u64::from(ordinal) * segment;
-+        let mut walked = self
-+            .sums
-+            .walked
-+            .lock()
-+            .unwrap_or_else(PoisonError::into_inner);
-+        let walked = walked.entry(ordinal).or_insert(Walked {
-+            next: first + BLOCK_U64,
-+            before: None,
-+        });
-+        while walked.next < at {
-+            if missing == Missing::Leave && !self.store.is_here(walked.next) {
-+                return false;
-+            }
-+            let Some(descriptor) = self.descriptor(walked.next) else {
-+                return true;
-+            };
-+            let follows = walked
-+                .before
-+                .is_none_or(|before| descriptor.seq == before + 1);
-+            if !follows || walked.next + descriptor.bytes() > first + segment {
-+                return true;
-+            }
-+            let mut runs = self
-+                .sums
-+                .runs
-+                .write()
-+                .unwrap_or_else(PoisonError::into_inner);
-+            let mut data = walked.next + BLOCK_U64;
-+            for entry in &descriptor.entries {
-+                if let EntryKind::Data { crc } = entry.kind {
-+                    let len = u64::from(entry.sectors) * 512;
-+                    let sum = Sum::Run(crc);
-+                    runs.entry(data).or_insert(Run { len, sum });
-+                    data += len;
-+                }
-+            }
-+            drop(runs);
-+            walked.before = Some(descriptor.seq);
-+            walked.next += descriptor.bytes();
++    /// The checksums of the blocks of a run of `len` bytes at `at` whose own
++    /// is `crc`. Where neither copy is right as a whole, the run is put
++    /// together from the blocks of both.
++    fn blocks_of(
++        &self,
++        at: u64,
++        len: usize,
++        crc: u32,
++        pushed: u64,
++    ) -> Result<Vec<Option<u32>>, StoreError> {
++        let mut here = vec![0; len];
++        self.store.read_through(at, &mut here, pushed)?;
++        if data_crc(&here) == crc {
++            return Ok(of_blocks(&here).map(Some).collect());
 +        }
-+        true
++        let mut pooled = vec![0; len];
++        if self.store.read_pooled(at, &mut pooled).is_err() {
++            return Ok(vec![None; len.div_ceil(BLOCK)]);
++        }
++        Ok(told_apart(here, &pooled, crc))
++    }
++
++    /// Reads the descriptors of `at`'s segment, which starts at `first`, up to
++    /// the batch that holds `at`, for the checksums of what was written before
++    /// this storage server opened the layer.
++    fn walk_to(
++        &self,
++        segment: &mut Segment,
++        first: u64,
++        at: u64,
++        missing: Missing,
++        pushed: u64,
++    ) -> Walked {
++        let end = first + self.store.segment_size();
++        let mut window = Window::default();
++        // The first block is the segment's header.
++        segment.next = segment.next.max(BLOCK_U64);
++        while first + segment.next < at {
++            let here = first + segment.next;
++            if missing == Missing::Leave && !self.store.is_here(here) {
++                return Walked::NotHere;
++            }
++            let descriptor = match self.descriptor(here, end, pushed, &mut window) {
++                Some(descriptor) => descriptor,
++                None => {
++                    // The batches after it can still be checked.
++                    let after = segment.before.unwrap_or(0);
++                    let mut next = here + BLOCK_U64;
++                    loop {
++                        if next > at {
++                            return Walked::Damaged;
++                        }
++                        if missing == Missing::Leave && !self.store.is_here(next) {
++                            return Walked::NotHere;
++                        }
++                        let found = self.local_descriptor(next, end, pushed, &mut window);
++                        if found.is_some_and(|found| found.tag == self.tag && found.seq > after) {
++                            break;
++                        }
++                        next += BLOCK_U64;
++                    }
++                    segment.holes.push((segment.next, next - first));
++                    segment.next = next - first;
++                    continue;
++                }
++            };
++            let follows = segment.before.is_none_or(|before| descriptor.seq > before);
++            if descriptor.tag != self.tag || !follows || here + descriptor.bytes() > end {
++                return Walked::There;
++            }
++            segment.learn(&descriptor, segment.next + BLOCK_U64);
++            segment.before = Some(descriptor.seq);
++            segment.next += descriptor.bytes();
++        }
++        Walked::There
 +    }
 +
 +    /// The descriptor at `at`, which lies before data that is read: one that
-+    /// is not good here is damaged, and the pool has another copy.
-+    fn descriptor(&self, at: u64) -> Option<Descriptor> {
-+        let mut block = vec![0; BLOCK];
-+        let good = |block: &[u8]| {
-+            Descriptor::decode(block)
-+                .ok()
-+                .filter(|descriptor| descriptor.tag == self.tag)
-+        };
-+        let here = self
-+            .store
-+            .read_through(at, &mut block, self.pushed_where_failed());
-+        here.ok().and_then(|()| good(&block)).or_else(|| {
++    /// is not whole here is damaged, and the pool has another copy.
++    fn descriptor(
++        &self,
++        at: u64,
++        end: u64,
++        pushed: u64,
++        window: &mut Window,
++    ) -> Option<Descriptor> {
++        self.local_descriptor(at, end, pushed, window).or_else(|| {
++            let mut block = vec![0; BLOCK];
 +            self.store.read_pooled(at, &mut block).ok()?;
-+            good(&block)
++            Descriptor::decode(&block).ok()
 +        })
 +    }
++
++    fn local_descriptor(
++        &self,
++        at: u64,
++        end: u64,
++        pushed: u64,
++        window: &mut Window,
++    ) -> Option<Descriptor> {
++        let have = window.at + window.bytes.len() as u64;
++        if at < window.at || at + BLOCK_U64 > have {
++            // No further than the chunk: the next one may not be here.
++            let chunk_end = (at / self.store.chunk_size() + 1) * self.store.chunk_size();
++            let len = WINDOW.min(chunk_end.min(end) - at);
++            window.at = at;
++            window.bytes.resize(len as usize, 0);
++            if self
++                .store
++                .read_through(at, &mut window.bytes, pushed)
++                .is_err()
++            {
++                // The log may end before the window does.
++                window.bytes.truncate(BLOCK);
++                if self
++                    .store
++                    .read_through(at, &mut window.bytes, pushed)
++                    .is_err()
++                {
++                    window.bytes.clear();
++                    return None;
++                }
++            }
++        }
++        let from = (at - window.at) as usize;
++        Descriptor::decode(&window.bytes[from..from + BLOCK]).ok()
++    }
 +}
++
++impl Run {
++    fn checked(self, first: u64, sums: Vec<Option<u32>>) -> Checked {
++        let start = first + u64::from(self.at) * 512;
++        Checked {
++            start,
++            end: start + u64::from(self.sectors) * 512,
++            sums,
++        }
++    }
++}
++
++/// The checksums of the blocks of a run, `crc` all of it, of which `here` is
++/// one copy, known to be wrong, and `pooled` the other. Blocks that differ are
++/// tried from either copy until all of them together match. Changing one block
++/// changes the run's checksum by the same bits whatever the others hold, so
++/// each block is summed once and not each choice.
++fn told_apart(mut here: Vec<u8>, pooled: &[u8], crc: u32) -> Vec<Option<u32>> {
++    if data_crc(pooled) == crc {
++        return of_blocks(pooled).map(Some).collect();
++    }
++    let blocks = || here.chunks(BLOCK).zip(pooled.chunks(BLOCK)).enumerate();
++    let unlike: Vec<usize> = blocks()
++        .filter(|(_, (one, other))| one != other)
++        .map(|(index, _)| index)
++        .collect();
++    if unlike.is_empty() {
++        // Both copies are wrong in the same place, and nothing says where.
++        return vec![None; here.len().div_ceil(BLOCK)];
++    }
++    let range = |index: usize, len: usize| index * BLOCK..((index + 1) * BLOCK).min(len);
++    let len = here.len();
++    if unlike.len() <= MOST_UNLIKE {
++        let now = data_crc(&here);
++        let mut changes = Vec::with_capacity(unlike.len());
++        for index in &unlike {
++            let range = range(*index, len);
++            let mine = here[range.clone()].to_vec();
++            here[range.clone()].copy_from_slice(&pooled[range.clone()]);
++            changes.push(data_crc(&here) ^ now);
++            here[range].copy_from_slice(&mine);
++        }
++        let picked = (1..1u32 << unlike.len()).find(|pick| {
++            let picked = changes.iter().enumerate();
++            picked
++                .filter(|(bit, _)| pick & (1 << bit) != 0)
++                .fold(now, |sum, (_, change)| sum ^ change)
++                == crc
++        });
++        if let Some(pick) = picked {
++            for (bit, index) in unlike.iter().enumerate() {
++                if pick & (1 << bit) != 0 {
++                    let range = range(*index, len);
++                    here[range.clone()].copy_from_slice(&pooled[range]);
++                }
++            }
++            return of_blocks(&here).map(Some).collect();
++        }
++    }
++    // At least one block is wrong in both, and differently. What is the same
++    // in both is right.
++    let mut sums: Vec<Option<u32>> = of_blocks(&here).map(Some).collect();
++    for index in unlike {
++        sums[index] = None;
++    }
++    sums
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn run(blocks: usize) -> (Vec<u8>, u32, Vec<Option<u32>>) {
++        let mut state = 7u64;
++        let data: Vec<u8> = (0..blocks * BLOCK - 1024)
++            .map(|_| {
++                state = state
++                    .wrapping_mul(6_364_136_223_846_793_005)
++                    .wrapping_add(1);
++                (state >> 56) as u8
++            })
++            .collect();
++        let sums = of_blocks(&data).map(Some).collect();
++        let crc = data_crc(&data);
++        (data, crc, sums)
++    }
++
++    #[test]
++    fn a_run_damaged_in_different_blocks_of_each_copy_is_put_together() {
++        let (data, crc, right) = run(40);
++        let (mut here, mut pooled) = (data.clone(), data);
++        for block in [0, 3, 17, 39] {
++            here[block * BLOCK + 9] ^= 1;
++        }
++        for block in [1, 18, 25] {
++            pooled[block * BLOCK + 700] ^= 64;
++        }
++        assert_eq!(told_apart(here, &pooled, crc), right);
++    }
++
++    #[test]
++    fn a_block_wrong_in_both_copies_is_the_only_one_refused() {
++        let (data, crc, mut right) = run(12);
++        let (mut here, mut pooled) = (data.clone(), data);
++        here[5 * BLOCK] ^= 1;
++        pooled[5 * BLOCK + 1] ^= 1;
++        right[5] = None;
++        assert_eq!(told_apart(here, &pooled, crc), right);
++    }
++
++    #[test]
++    fn a_run_wrong_alike_in_both_copies_is_refused_whole() {
++        let (mut data, crc, _) = run(3);
++        data[5000] ^= 2;
++        assert_eq!(told_apart(data.clone(), &data, crc), vec![None; 3]);
++    }
++
++    #[test]
++    fn a_tail_written_again_forgets_what_was_there() {
++        let sums = Sums::default();
++        let data = vec![3u8; 2 * BLOCK];
++        sums.wrote(0, 8192, &data, data_crc(&data));
++        sums.wrote(0, 20480, &data, data_crc(&data));
++        sums.wrote(0, 8192, &data[..BLOCK], data_crc(&data[..BLOCK]));
++        let segment = sums.segment(0);
++        let segment = held(&segment);
++        assert!(segment.run_at(8192).is_some());
++        assert!(segment.run_at(12288).is_none() && segment.run_at(20480).is_none());
++    }
++}
+diff --git a/worker/storage/src/lib.rs b/worker/storage/src/lib.rs
+index ec1e065..43f3dcf 100644
+--- a/worker/storage/src/lib.rs
++++ b/worker/storage/src/lib.rs
+@@ -415,6 +415,7 @@ pub async fn serve(
+         pieces: engine::PIECES,
+     })?;
+     engine.keep_identity(identity);
++    engine::Engine::keep_patrol(&engine);
+     tracing::info!(
+         most_mib = engine.packed_assets().1 >> 20,
+         "the assets a point's state is kept with are packed once a seen file and kept for the next, at most this much, each let go after ten minutes unused"
+diff --git a/worker/storage/tests/engine.rs b/worker/storage/tests/engine.rs
+index 90353ea..0ff1eb0 100644
 --- a/worker/storage/tests/engine.rs
 +++ b/worker/storage/tests/engine.rs
-@@ -5302,6 +5302,9 @@
- 
+@@ -5320,6 +5320,12 @@ mod shared_layer;
  #[path = "engine/pin.rs"]
  mod pin;
-+
+ 
 +#[path = "engine/damaged.rs"]
 +mod damaged;
- 
++
++#[path = "engine/patrol.rs"]
++mod patrol;
++
  #[path = "engine/follow.rs"]
  mod follow;
+ 
+diff --git a/worker/storage/tests/engine/damaged.rs b/worker/storage/tests/engine/damaged.rs
+new file mode 100644
+index 0000000..1ef0f66
 --- /dev/null
 +++ b/worker/storage/tests/engine/damaged.rs
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,221 @@
 +//! Data of a log that was damaged on a worker's disk, or in the pool.
 +
 +use super::*;
 +use std::os::unix::fs::FileExt;
 +
 +const SIZE: u64 = 16 * MIB;
-+const BLOCK: usize = 4096;
++pub const BLOCK: usize = 4096;
 +
 +/// Volume `v` on worker-0, written and all of it in the pool.
-+fn written(place: &Place) -> (Arc<Engine>, Model) {
++pub fn written(place: &Place) -> (Arc<Engine>, Model) {
 +    place.record.put("v", SIZE, &[], Some("v-0"), None);
 +    let engine = place.worker("worker-0");
 +    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
@@ -447,17 +1143,17 @@
 +}
 +
 +/// The block at `at` of the volume, as the log holds it.
-+fn block(model: &Model, at: u64) -> &[u8] {
++pub fn block(model: &Model, at: u64) -> &[u8] {
 +    &model.bytes[at as usize..][..BLOCK]
 +}
 +
-+fn find(bytes: &[u8], block: &[u8]) -> Option<u64> {
++pub fn find(bytes: &[u8], block: &[u8]) -> Option<u64> {
 +    let at = bytes.chunks_exact(BLOCK).position(|found| found == block)?;
 +    Some((at * BLOCK) as u64)
 +}
 +
 +/// The part of worker-0's copy that holds `block`, and where in it.
-+fn on_worker(place: &Place, block: &[u8]) -> Option<(std::path::PathBuf, u64)> {
++pub fn on_worker(place: &Place, block: &[u8]) -> Option<(std::path::PathBuf, u64)> {
 +    let dir = place.dir.path().join("worker-0/layers/v-0");
 +    std::fs::read_dir(dir)
 +        .expect("the layer's copy")
@@ -473,7 +1169,7 @@
 +}
 +
 +/// One bit of `block` turned in worker-0's copy.
-+fn damage_on_worker(place: &Place, block: &[u8]) {
++pub fn damage_on_worker(place: &Place, block: &[u8]) {
 +    let (path, at) = on_worker(place, block).expect("the block in the worker's copy");
 +    let file = std::fs::OpenOptions::new()
 +        .write(true)
@@ -481,6 +1177,14 @@
 +        .expect("a part");
 +    file.write_all_at(&[block[700] ^ 4], at + 700)
 +        .expect("the damage");
++}
++
++/// The same in the pool's.
++pub fn damage_in_pool(place: &Place, block: &[u8]) {
++    let at = find(&place.pool_snapshot(), block).expect("the block in the pool");
++    let mut wrong = block.to_vec();
++    wrong[700] ^= 4;
++    place.pool_write(at, &wrong);
 +}
 +
 +#[test]
@@ -527,10 +1231,7 @@
 +    let (engine, model) = written(&place);
 +    let damaged = block(&model, 50 * BLOCK as u64);
 +    damage_on_worker(&place, damaged);
-+    let at = find(&place.pool_snapshot(), damaged).expect("the block in the pool");
-+    let mut wrong = damaged.to_vec();
-+    wrong[700] ^= 4;
-+    place.pool_write(at, &wrong);
++    damage_in_pool(&place, damaged);
 +    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
 +    let mut data = vec![0; BLOCK];
 +    assert!(disk.read(50 * BLOCK as u64, &mut data).is_err());
@@ -561,4 +1262,164 @@
 +        round += 1;
 +    }
 +    model.check(&disk);
++}
++
++/// The storage server started again, and nothing read yet.
++fn started_again(place: &Place, engine: Arc<Engine>) -> (Arc<Engine>, Arc<Disk>) {
++    let _ = engine.stop();
++    drop(engine);
++    place
++        .record
++        .put("v", SIZE, &[], Some("v-0"), Some("worker-0"));
++    let engine = place.worker("worker-0");
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    (engine, disk)
++}
++
++/// After a start only the checksum of a whole write is known. Neither copy
++/// matches it here, yet each block is right in one of them.
++#[test]
++fn a_write_damaged_in_another_block_of_each_copy_reads_as_written() {
++    let place = Place::small();
++    let (engine, model) = written(&place);
++    let (_engine, disk) = started_again(&place, engine);
++    damage_on_worker(&place, block(&model, 50 * BLOCK as u64));
++    damage_in_pool(&place, block(&model, 51 * BLOCK as u64));
++    model.check(&disk);
++}
++
++/// A batch's descriptor holds its checksums. With none left the batch cannot
++/// be checked and is refused; the batches after it still are checked.
++#[test]
++fn a_batch_whose_descriptor_is_gone_is_refused_and_the_next_one_is_read() {
++    let place = Place::small();
++    let (engine, model) = written(&place);
++    let (_engine, disk) = started_again(&place, engine);
++    let first = block(&model, 50 * BLOCK as u64);
++    let (path, at) = on_worker(&place, first).expect("the block in the worker's copy");
++    let file = std::fs::OpenOptions::new()
++        .read(true)
++        .write(true)
++        .open(path)
++        .expect("a part");
++    let mut descriptor = vec![0; BLOCK];
++    file.read_exact_at(&mut descriptor, at - BLOCK as u64)
++        .expect("the descriptor");
++    assert!(descriptor.starts_with(b"VXLB"));
++    descriptor[40] ^= 1;
++    file.write_all_at(&descriptor, at - BLOCK as u64)
++        .expect("the damage");
++    let pooled = find(&place.pool_snapshot(), first).expect("the block in the pool");
++    place.pool_write(pooled - BLOCK as u64, &descriptor);
++    let mut data = vec![0; BLOCK];
++    assert!(disk.read(50 * BLOCK as u64, &mut data).is_err());
++    damage_on_worker(&place, block(&model, 55 * BLOCK as u64));
++    for at in [45, 55, 195] {
++        disk.read(at * BLOCK as u64, &mut data)
++            .expect("the other batches");
++        assert!(data == block(&model, at * BLOCK as u64));
++    }
++}
++
++/// Until a write is in the pool the worker's copy is the only one. Damage to
++/// it cannot be put right, but it is not pushed as if it were right either.
++#[test]
++fn a_block_damaged_before_it_was_pushed_is_never_read_as_right() {
++    let place = Place::small();
++    let (engine, mut model) = written(&place);
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    for round in 0..20u64 {
++        let at = (round * 3 + 1) * BLOCK as u64;
++        model.write(&disk, at, &pattern(9001 + 2 * round, BLOCK));
++        damage_on_worker(&place, block(&model, at));
++        settle(&engine);
++        let mut data = vec![0; BLOCK];
++        // Right if the push was quicker than the damage.
++        if disk.read(at, &mut data).is_ok() {
++            assert!(data == block(&model, at), "wrong data and no error");
++        }
++    }
++}
+diff --git a/worker/storage/tests/engine/patrol.rs b/worker/storage/tests/engine/patrol.rs
+new file mode 100644
+index 0000000..f2c7d32
+--- /dev/null
++++ b/worker/storage/tests/engine/patrol.rs
+@@ -0,0 +1,77 @@
++//! Damage in the pool's copy, found before the worker's copy is lost.
++
++use super::damaged::{BLOCK, block, damage_in_pool, damage_on_worker, on_worker, written};
++use super::*;
++
++#[test]
++fn a_block_damaged_in_the_pool_is_written_there_again_before_it_is_needed() {
++    let place = Place::small();
++    let (engine, model) = written(&place);
++    let clean = engine.patrol();
++    assert!(clean.checked >= 120 * BLOCK as u64, "{clean:?}");
++    assert_eq!((clean.moved, clean.lost), (0, 0), "{clean:?}");
++    let damaged = [0, 5 * BLOCK as u64, 77 * BLOCK as u64];
++    for at in damaged {
++        damage_in_pool(&place, block(&model, at));
++    }
++    let seen = engine.patrol();
++    assert_eq!((seen.moved, seen.lost), (3, 0), "{seen:?}");
++    settle(&engine);
++    // Now the worker loses what it had of them, and the pool is asked.
++    for at in damaged {
++        while on_worker(&place, block(&model, at)).is_some() {
++            damage_on_worker(&place, block(&model, at));
++        }
++    }
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    model.check(&disk);
++    let again = engine.patrol();
++    assert_eq!((again.moved, again.lost), (0, 0), "{again:?}");
++}
++
++#[test]
++fn the_patrol_puts_the_workers_copy_right_and_says_what_is_lost() {
++    let place = Place::small();
++    let (engine, model) = written(&place);
++    let (here, both) = (block(&model, 0), block(&model, 50 * BLOCK as u64));
++    damage_on_worker(&place, here);
++    damage_on_worker(&place, both);
++    damage_in_pool(&place, both);
++    let seen = engine.patrol();
++    assert_eq!((seen.moved, seen.lost), (0, 1), "{seen:?}");
++    assert!(on_worker(&place, here).is_some());
++}
++
++/// What is written over while the patrol holds its bytes stays written over.
++#[test]
++fn the_patrol_and_a_machines_writes_at_once_lose_nothing() {
++    let place = Place::small();
++    let (engine, mut model) = written(&place);
++    let disk = engine.warm(&VolumeName::from("v")).expect("warm");
++    let done = AtomicBool::new(false);
++    thread::scope(|threads| {
++        threads.spawn(|| {
++            while !done.load(Ordering::SeqCst) {
++                engine.patrol();
++            }
++        });
++        for round in 0..60u64 {
++            // Damaged in the pool and written over at once: some of the
++            // patrol's copies come too late.
++            let old = block(&model, round * BLOCK as u64 % (3 * BLOCK as u64)).to_vec();
++            if on_pool(&place, &old) {
++                damage_in_pool(&place, &old);
++            }
++            let data = pattern(7001 + 2 * round, 3 * BLOCK);
++            model.write(&disk, 0, &data);
++            disk.flush().expect("a flush");
++            settle(&engine);
++        }
++        done.store(true, Ordering::SeqCst);
++    });
++    model.check(&disk);
++}
++
++fn on_pool(place: &Place, block: &[u8]) -> bool {
++    super::damaged::find(&place.pool_snapshot(), block).is_some()
 +}

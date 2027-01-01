@@ -1,0 +1,24 @@
+name: Own tests
+on: push
+jobs:
+  own:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            virtax/target
+          key: own-${{ github.sha }}
+          restore-keys: own-
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
+      - run: |
+          git init -q virtax 2>/dev/null; cd virtax; git remote add origin https://github.com/boxd-sh/virtax; git fetch -q --depth 1 origin tag v0.1.30; git checkout -qf v0.1.30
+          python3 ../patch/apply.py . ; patch -p1 < ../patch/virtax-check-disk-reads.patch
+      - run: cd virtax && cargo test -p virtax-storage --no-run 2>&1 | grep -vE 'Compiling|Downloaded' | tail -n 150
+      - run: cd virtax && cargo fmt -p virtax-storage -- --check | head -60
+      - run: |
+          cd virtax; for round in 1 2 3; do cargo test -p virtax-storage -- damaged:: patrol:: sums:: 2>&1 | grep -aE '^test |panicked|^error|assert|left:|right:' ; done

@@ -1,0 +1,11 @@
+{"mounted": "/dev/vdb on /data type ext4 (rw,relatime)\n"}
+{"before any damage": {"not damaged: right": 2000, "errors told": 0, "bytes": 8192000}}
+{"whole before any damage": {"server": 2000, "pool": 2000}}
+{"read": {"not damaged: right": 1500, "damaged: right": 500, "errors told": 0, "bytes": 8192000}}
+{"whole after the read": {"server": 2000, "pool": 2000}}
+{"read after a restart and more damage": {"not damaged: right": 1000, "damaged: right": 1000, "errors told": 0, "bytes": 8192000}}
+{"whole after the read": {"server": 2000, "pool": 2000}}
+{"whole some minutes after damage to the pool's copy": {"server": 2000, "pool": 2000, "seconds": 12}}
+{"read after the server's copy was damaged too": {"not damaged: right": 750, "damaged: right": 1250, "errors told": 0, "bytes": 8192000}}
+{"read by a new machine from the point": {"not damaged: right": 750, "damaged: right": 1250, "errors told": 0, "bytes": 8192000}}
+{"read with both copies damaged at once": {"not damaged: right": 650, "damaged: right": 1250, "damaged: error": 100, "errors told": 100, "bytes": 8192000}}

@@ -2,17 +2,21 @@
 
 Brain Map copies one running computer thousands of times, wrecks a different page of memory in each copy before its next instruction, and records what happens. The result is a wall of screens: some copies never notice, some glitch, some lose the game, some lose Linux.
 
+![The wall: 2,376 small screens of Doom, each coloured by what became of that copy. 1,141 show no change, 97 glitched, 541 lost the game, 380 lost Linux, and 217 stopped.](results/wall.png)
+
 The computer plays Doom. Then the same thing is done to a bank running on SQLite, one byte at a time. In 191 of 9,332 copies the bank's data went wrong while SQLite's own check said "ok".
 
 The wall showed where those errors hide, and the cause was in SQLite's source. With a [change of about 40 lines](patch/sqlite-check-log-reads.patch), the same experiment leaves 4 silent errors instead of 191.
 
-virtax had the same gap in its own disks: one flipped bit on the server, and a machine is given the wrong data with no error. [`patch/virtax-check-disk-reads.patch`](patch/virtax-check-disk-reads.patch) makes it check every read and repair itself from its second copy.
+virtax had the same gap in its own disks: one flipped bit on the server, and a machine is given the wrong data with no error. With [`patch/virtax-check-disk-reads.patch`](patch/virtax-check-disk-reads.patch) the storage server checks what it reads from its own copy, repairs it from the second copy in the pool, and looks through the pool for damage that no read would show.
+
+![Left, 2,000 blocks of a virtax disk as a machine read them, 850 of them wrong with no error. Right, the same damage with the change: none wrong, 100 refused with an error.](results/disk.png)
 
 It runs on [virtax](https://github.com/boxd-sh/virtax) and was made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
 
 ## What it found in Doom
 
-The machine has 32,768 pages of memory. In two seconds of play it used 2,376 of them, so the map took 2,376 copies: 15 minutes on one free GitHub runner with 4 processors.
+The maps were made on virtax 0.1.29, the newest version at the time. Version 0.1.30 came out on January 1, and `gate` passes on it too. The machine has 32,768 pages of memory. In two seconds of play it used 2,376 of them, so the map took 2,376 copies: 15 minutes on one free GitHub runner with 4 processors.
 
 | Outcome | Copies |
 |---|---|
@@ -89,24 +93,52 @@ SQLite's own tests of its log, pager, crashes and corruption [run on both](.gith
 
 virtax writes each disk as a log. Every write gets a checksum, and the data is kept twice: on the server that runs the machine, and in the storage pool. The checksums are read when a log is read back after a stop. An ordinary read of a disk does not look at them. A machine's saved memory is different: virtax checks that whenever it comes from the pool.
 
-`runner/disk.py` tries this on a real cluster. A machine writes 2,000 known blocks to its disk. The script flips one bit in some of them in the server's own files, and compares what the machine then reads.
+`runner/disk.py` tries this on a real cluster. A machine writes 2,000 known blocks to its disk. The script flips one bit in some of them in the server's own files or in the pool, and compares what the machine then reads.
 
-| Damage | virtax 0.1.29 | With the change |
+| Damage, one after the other | virtax 0.1.30 | With the change |
 |---|---|---|
-| 500 blocks, on the server | 500 wrong, no error | 0 wrong, 500 repaired |
-| A new machine from a point taken after that | the same 500 wrong | 0 wrong |
-| 500 more, after the storage server was started again | 1,000 wrong, no error | 0 wrong, all repaired |
-| 100 more, on the server and in the pool | 1,100 wrong, no error | 0 wrong, 100 errors |
+| 500 blocks, on the server | 500 wrong, no error | 0 wrong, all repaired |
+| 500 others, after the storage server was started again | 500 wrong, no error. The restart repaired the first 500 | 0 wrong, all repaired |
+| 250 in the pool only, and 41 seconds later the same 250 on the server | 750 wrong, no error | 0 wrong, all repaired |
+| A new machine, from a point taken after that | the same 750 wrong | 0 wrong |
+| 100 more, on the server and in the pool at once | 850 wrong, no error | 0 wrong, 100 errors |
 
-In the first three rows the pool had a good copy of every block the whole time.
+The second row shows what virtax does well. When its storage server starts, it reads back what was written since its last checkpoint. It finds a checksum that does not match there, and goes on from the pool's copy. What lies before the checkpoint is not read back. In two earlier trials on 0.1.29 a point was taken first, and all 1,000 blocks stayed wrong after the restart.
 
-**The change.** It is about 300 lines in virtax's storage server. The first read of a piece of the log checks all of it against the checksum virtax wrote, and keeps a checksum for each 4 KiB block. Later reads check only the blocks they take. A block that does not match is read from the pool. If that copy matches, the machine gets it and the server's copy is written again. If neither matches, the read fails. A read asks nothing more of the pool than it did before. virtax also moves old data to free space, and would have given damaged data a new, valid checksum there; that path now checks too.
+The table is one trial. Two more gave the same numbers in every row, and the pool was right again after 22 and 12 seconds.
 
-**What it costs.** Four bytes of memory for each 4 KiB block that was written or read. Reading 256 MiB from inside a machine took 0.114 seconds with the change and 0.111 without, each the median of 7 reads. An earlier build gave 0.099 and 0.100, so this trial cannot show a difference.
+**The change.** About 1,000 lines in virtax's storage server, and 16 tests.
 
-**Limits.** Each trial ran on one server, with a pool in a file on the same server. virtax's documentation does not promise to find damage like this, and many disks and stores find most of it themselves before virtax would see it. A piece of a disk that is still on its way from the pool is passed on as it arrives, as before, and is checked by the reads after that. The change has not been sent to virtax's makers.
+- **Reads.** The first read of a piece of the log checks all of it against the checksum virtax wrote, and keeps a checksum for each 4 KiB block. Later reads check only the blocks they take. A block that does not match is read from the pool. If that copy matches, the machine gets it and the server's copy is written again. If neither matches, the read fails.
+- **Two half-damaged copies.** virtax writes one checksum for up to 4 MiB. When neither copy of such a piece matches it, the two are compared, and the right blocks are picked from both by trying which mix gives the checksum. This is tried with up to 12 blocks that differ. If no mix gives it, all of that piece is refused.
+- **The patrol.** A machine reads the server's copy, so damage in the pool stays unseen until it is the only copy left. A background thread reads both copies of each disk in use, one segment of at most 64 MiB every 10 seconds. What the pool has wrong is written to it again from the server's copy.
+- **The cleaner.** virtax moves old data to free space, and would have given damaged data a new, valid checksum there. That path checks first.
 
-**virtax's own tests.** The change adds four tests to virtax's suite. All four fail on 0.1.29 and pass with the change. The largest group of storage tests has 473 others, and some of them fail on GitHub's runners without the change as well: 2 to 6 in each of six runs on 0.1.29, and 3 to 7 in each of six runs with the change. Which ones fail differs from run to run. Each failed test was then run again alone, and every one that still failed with the change also failed alone on 0.1.29. One of them, about two syncs at once, failed 22 of 40 times on 0.1.29 and 30 of 40 with the change, and between 0 and 10 times in 10 depending on the runner. Another, a race between writes and a pool that runs short, failed in 3 of the 6 full runs with the change and in none without it. Run 24 more times with the other tests of its group, it failed once on 0.1.29 and never with the change.
+**What it costs.** Medians of 7 in seconds, timed inside a machine, in two runs on two runners.
+
+| | virtax 0.1.30 | With the change |
+|---|---|---|
+| Write 512 MiB, 1 MiB at a time | 4.11 and 7.60 | 4.23 and 9.03 |
+| Write 64 MiB, 4 KiB at a time | 2.13 and 3.31 | 2.22 and 2.03 |
+| Read 512 MiB | 0.24 and 0.17 | 0.26 and 0.19 |
+| Read 64 MiB that was written 4 KiB at a time | 0.03 and 0.02 | 0.03 and 0.02 |
+| The same 512 MiB, first read after the storage server was started | 0.40 and 0.42 | 0.44 and 0.49 |
+| The same 64 MiB, first read after the start | 0.02 and 0.02 | 0.06 and 0.05 |
+
+So a large read takes about a tenth longer. The first read after a start has to find the checksums first, and for small writes that made it two to three times as slow. The writes vary too much between runs to show a difference. In memory the change keeps 4 bytes for each 4 KiB block, and 16 more for each separate write. The server's memory at the end was no higher with it.
+
+**Limits.**
+
+- Each trial ran on one server, with a pool in a file on the same server.
+- A piece of a disk that is still on its way from the pool is passed on unchecked, as before. So is a piece whose checksums lie in a part that is not on the server yet. This matters for disks that were moved or made from a point, whose data comes over as it is needed.
+- A block that is wrong in both copies is refused alone only if the server read or wrote it since it was last started. After a start, up to 4 MiB around it is refused.
+- Damage to a block before it has reached the pool cannot be repaired: no second copy exists yet. The read fails, and is never wrong.
+- If the block with the checksums is damaged in both copies, the writes it describes are refused.
+- The patrol reads only disks that a machine can write to. It leaves captured points alone.
+- virtax's documentation does not promise to find damage like this. Many disks and stores find most of it themselves before virtax would see it.
+- The change has not been sent to virtax's makers.
+
+**virtax's own tests.** The eight new tests that can run without the change all fail on 0.1.30, and all 16 pass with it. The largest group of storage tests has 475 others that run, and some of them fail on GitHub's runners without the change as well: 2, 3 and 3 in three full runs on 0.1.30, and 1, 3 and 3 with the change. Most are the same tests on both sides; `results/virtax-tests.txt` names them. One, `a_region_written_over_and_over`, failed in one of the three runs without the change and in two with it. It fails where it compares the number of log files on the server with the number of segments in the pool, not where it compares data.
 
 ## How it works
 
@@ -142,11 +174,15 @@ python3 runner/brainmap.py map
 python3 -m http.server -d web 8391
 ```
 
-Then open `http://localhost:8391`. The maps on the wall are in the repository, so the last line works on any computer. For the bank, start with `build/guest-bank` or `build/guest-bank-checked` and no second file, and add `--damage 1 --places 4 --out web/bank` to `map`.
+Then open `http://localhost:8391`. The maps on the wall are in the repository, so the last line works on any computer.
+
+Use a server you can throw away. virtax has no command that takes a whole cluster off again, and `infra/up.sh` refuses to start where virtax already runs. For the bank, start with `build/guest-bank` or `build/guest-bank-checked` and no second file, and add `--damage 1 --places 4 --out web/bank` to `map`.
 
 `gate` runs 20 undamaged copies, tries four sizes of damage on a sample of pages, and checks 100 unused pages. `map` runs every page in use. The same steps run on a GitHub-hosted runner in [`.github/workflows/map.yml`](.github/workflows/map.yml).
 
-The trial of virtax's disk is `runner/disk.py`. [`.github/workflows/disk.yml`](.github/workflows/disk.yml) builds virtax with the change, runs the trial on both versions, and runs virtax's own storage tests on both. The disk page shows its two result files, in `web/disk.json`.
+The trial of virtax's disk needs a storage server with the change in it. [`.github/workflows/disk.yml`](.github/workflows/disk.yml) does all of it: in a fork, press "Run workflow". It builds virtax with the change, damages a disk on both versions, measures the cost, and runs virtax's own storage tests on both. The disk page shows its two result files, in `web/disk.json`.
+
+`python3 results/tables.py` counts the tables of the maps above again from the maps themselves, the second ones included.
 
 `tests/preview.py` makes data for the page without virtax, by damaging the game as a plain Linux process. The page labels that data as a preview.
 
@@ -169,10 +205,11 @@ A program fits if undamaged copies of it draw the same thing on the same tic, so
 
 | Path | What it is |
 |---|---|
-| `patch/` | The change to `virtax-vmm`: one module and one hook. The change to virtax's disk reads. The change to SQLite |
+| `patch/` | The change to `virtax-vmm`: one module and one hook. The change to virtax's storage server. The change to SQLite |
 | `guest/` | `stage.c`: a screen, a clock and a watcher for any program. `doom.c` and `bank.c`: the two programs |
 | `runner/` | Starts copies, decides outcomes, packs recordings |
 | `web/` | The wall |
+| `results/` | The second maps, what each run printed, and the test results behind the numbers above |
 | `infra/` | Builds everything and installs a one-server cluster |
 
 ## What is not new

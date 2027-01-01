@@ -1,0 +1,156 @@
+== virtax 0.1.30 as released, run 1
+test damaged::a_block_damaged_before_it_was_pushed_is_never_read_as_right ... FAILED
+test damaged::a_block_damaged_on_the_worker_and_in_the_pool_is_an_error ... FAILED
+test damaged::a_block_damaged_before_the_storage_server_started_reads_as_written ... FAILED
+test damaged::a_block_damaged_on_the_worker_reads_as_written_and_is_put_right ... FAILED
+test damaged::a_batch_whose_descriptor_is_gone_is_refused_and_the_next_one_is_read ... FAILED
+test damaged::a_damaged_block_the_cleaner_moves_is_moved_as_written ... FAILED
+test damaged::what_could_not_be_checked_while_the_pool_was_away_is_read_once_it_is_back ... FAILED
+test damaged::a_write_damaged_in_another_block_of_each_copy_reads_as_written ... FAILED
+test result: ok. 164 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 27.13s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 500 filtered out; finished in 2.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 500 filtered out; finished in 3.04s
+test power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop ... FAILED
+test short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself ... FAILED
+test result: FAILED. 473 passed; 2 failed; 18 ignored; 0 measured; 8 filtered out; finished in 932.10s
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+test result: ok. 48 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 62.31s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+alone FAILED: power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop
+alone FAILED: short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself
+== virtax 0.1.30 as released, run 2
+test damaged::a_block_damaged_before_it_was_pushed_is_never_read_as_right ... FAILED
+test damaged::a_block_damaged_on_the_worker_and_in_the_pool_is_an_error ... FAILED
+test damaged::a_block_damaged_before_the_storage_server_started_reads_as_written ... FAILED
+test damaged::a_batch_whose_descriptor_is_gone_is_refused_and_the_next_one_is_read ... FAILED
+test damaged::a_block_damaged_on_the_worker_reads_as_written_and_is_put_right ... FAILED
+test damaged::a_damaged_block_the_cleaner_moves_is_moved_as_written ... FAILED
+test damaged::what_could_not_be_checked_while_the_pool_was_away_is_read_once_it_is_back ... FAILED
+test damaged::a_write_damaged_in_another_block_of_each_copy_reads_as_written ... FAILED
+test result: ok. 164 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 31.47s
+test a_disk_short_of_room_has_its_cache_dropped_and_what_reads_fetch_is_not_kept_until_there_is_room ... FAILED
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 500 filtered out; finished in 2.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 500 filtered out; finished in 3.04s
+test power_loss::a_whole_copy_an_older_build_left_keeps_what_a_checkpoint_made_safe ... FAILED
+test short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself ... FAILED
+test result: FAILED. 472 passed; 3 failed; 18 ignored; 0 measured; 8 filtered out; finished in 972.15s
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.06s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.02s
+test result: ok. 48 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 65.67s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+alone ok: a_disk_short_of_room_has_its_cache_dropped_and_what_reads_fetch_is_not_kept_until_there_is_room
+alone FAILED: power_loss::a_whole_copy_an_older_build_left_keeps_what_a_checkpoint_made_safe
+alone FAILED: short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself
+== virtax 0.1.30 as released, run 3
+test damaged::a_block_damaged_before_it_was_pushed_is_never_read_as_right ... FAILED
+test damaged::a_block_damaged_on_the_worker_and_in_the_pool_is_an_error ... FAILED
+test damaged::a_block_damaged_on_the_worker_reads_as_written_and_is_put_right ... FAILED
+test damaged::a_block_damaged_before_the_storage_server_started_reads_as_written ... FAILED
+test damaged::a_batch_whose_descriptor_is_gone_is_refused_and_the_next_one_is_read ... FAILED
+test damaged::a_damaged_block_the_cleaner_moves_is_moved_as_written ... FAILED
+test damaged::what_could_not_be_checked_while_the_pool_was_away_is_read_once_it_is_back ... FAILED
+test damaged::a_write_damaged_in_another_block_of_each_copy_reads_as_written ... FAILED
+test result: ok. 164 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 27.35s
+test a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches ... FAILED
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 500 filtered out; finished in 2.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 500 filtered out; finished in 3.09s
+test power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop ... FAILED
+test short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself ... FAILED
+test result: FAILED. 472 passed; 3 failed; 18 ignored; 0 measured; 8 filtered out; finished in 861.93s
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+test result: ok. 48 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 62.29s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+alone ok: a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches
+alone FAILED: power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop
+alone FAILED: short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself
+== virtax 0.1.30 with the change, run 1
+test engine::sums::tests::a_block_wrong_alike_in_both_copies_is_not_taken_for_right ... ok
+test engine::sums::tests::a_tail_written_again_forgets_what_was_there ... ok
+test engine::sums::tests::a_run_with_a_block_wrong_in_both_copies_is_refused ... ok
+test engine::sums::tests::a_run_damaged_in_different_blocks_of_each_copy_is_put_together ... ok
+test damaged::a_block_damaged_before_it_was_pushed_is_never_read_as_right ... ok
+test damaged::a_block_damaged_on_the_worker_and_in_the_pool_is_an_error ... ok
+test damaged::a_batch_whose_descriptor_is_gone_is_refused_and_the_next_one_is_read ... ok
+test damaged::a_block_damaged_on_the_worker_reads_as_written_and_is_put_right ... ok
+test damaged::a_block_damaged_before_the_storage_server_started_reads_as_written ... ok
+test damaged::a_damaged_block_the_cleaner_moves_is_moved_as_written ... ok
+test patrol::a_block_damaged_in_the_pool_is_written_there_again_before_it_is_needed ... ok
+test patrol::a_patrol_while_the_pool_is_away_calls_nothing_lost_and_the_next_one_repairs ... ok
+test damaged::what_could_not_be_checked_while_the_pool_was_away_is_read_once_it_is_back ... ok
+test damaged::a_write_damaged_in_another_block_of_each_copy_reads_as_written ... ok
+test patrol::the_patrol_puts_the_workers_copy_right_and_says_what_is_lost ... ok
+test patrol::the_patrol_and_a_machines_writes_at_once_lose_nothing ... ok
+test result: ok. 164 passed; 0 failed; 3 ignored; 0 measured; 4 filtered out; finished in 30.10s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 504 filtered out; finished in 2.02s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 504 filtered out; finished in 3.07s
+test short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself ... FAILED
+test result: FAILED. 474 passed; 1 failed; 18 ignored; 0 measured; 12 filtered out; finished in 969.65s
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.09s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.02s
+test result: ok. 48 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 65.53s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+alone FAILED: short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself
+== virtax 0.1.30 with the change, run 2
+test engine::sums::tests::a_block_wrong_alike_in_both_copies_is_not_taken_for_right ... ok
+test engine::sums::tests::a_tail_written_again_forgets_what_was_there ... ok
+test engine::sums::tests::a_run_with_a_block_wrong_in_both_copies_is_refused ... ok
+test engine::sums::tests::a_run_damaged_in_different_blocks_of_each_copy_is_put_together ... ok
+test damaged::a_block_damaged_before_it_was_pushed_is_never_read_as_right ... ok
+test damaged::a_block_damaged_on_the_worker_and_in_the_pool_is_an_error ... ok
+test damaged::a_block_damaged_before_the_storage_server_started_reads_as_written ... ok
+test damaged::a_batch_whose_descriptor_is_gone_is_refused_and_the_next_one_is_read ... ok
+test damaged::a_block_damaged_on_the_worker_reads_as_written_and_is_put_right ... ok
+test damaged::a_damaged_block_the_cleaner_moves_is_moved_as_written ... ok
+test patrol::a_patrol_while_the_pool_is_away_calls_nothing_lost_and_the_next_one_repairs ... ok
+test damaged::a_write_damaged_in_another_block_of_each_copy_reads_as_written ... ok
+test patrol::a_block_damaged_in_the_pool_is_written_there_again_before_it_is_needed ... ok
+test damaged::what_could_not_be_checked_while_the_pool_was_away_is_read_once_it_is_back ... ok
+test patrol::the_patrol_puts_the_workers_copy_right_and_says_what_is_lost ... ok
+test patrol::the_patrol_and_a_machines_writes_at_once_lose_nothing ... ok
+test result: ok. 164 passed; 0 failed; 3 ignored; 0 measured; 4 filtered out; finished in 26.82s
+test a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches ... FAILED
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 504 filtered out; finished in 2.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 504 filtered out; finished in 3.04s
+test power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop ... FAILED
+test short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself ... FAILED
+test result: FAILED. 472 passed; 3 failed; 18 ignored; 0 measured; 12 filtered out; finished in 823.30s
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.02s
+test result: ok. 48 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 62.28s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+alone FAILED: a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches
+alone FAILED: power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop
+alone ok: short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself
+== virtax 0.1.30 with the change, run 3
+test engine::sums::tests::a_block_wrong_alike_in_both_copies_is_not_taken_for_right ... ok
+test engine::sums::tests::a_tail_written_again_forgets_what_was_there ... ok
+test engine::sums::tests::a_run_with_a_block_wrong_in_both_copies_is_refused ... ok
+test engine::sums::tests::a_run_damaged_in_different_blocks_of_each_copy_is_put_together ... ok
+test damaged::a_block_damaged_before_it_was_pushed_is_never_read_as_right ... ok
+test damaged::a_block_damaged_on_the_worker_and_in_the_pool_is_an_error ... ok
+test damaged::a_block_damaged_before_the_storage_server_started_reads_as_written ... ok
+test damaged::a_batch_whose_descriptor_is_gone_is_refused_and_the_next_one_is_read ... ok
+test damaged::a_block_damaged_on_the_worker_reads_as_written_and_is_put_right ... ok
+test damaged::a_damaged_block_the_cleaner_moves_is_moved_as_written ... ok
+test patrol::a_block_damaged_in_the_pool_is_written_there_again_before_it_is_needed ... ok
+test patrol::a_patrol_while_the_pool_is_away_calls_nothing_lost_and_the_next_one_repairs ... ok
+test damaged::a_write_damaged_in_another_block_of_each_copy_reads_as_written ... ok
+test damaged::what_could_not_be_checked_while_the_pool_was_away_is_read_once_it_is_back ... ok
+test patrol::the_patrol_puts_the_workers_copy_right_and_says_what_is_lost ... ok
+test patrol::the_patrol_and_a_machines_writes_at_once_lose_nothing ... ok
+test result: ok. 164 passed; 0 failed; 3 ignored; 0 measured; 4 filtered out; finished in 28.43s
+test a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches ... FAILED
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 504 filtered out; finished in 2.01s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 504 filtered out; finished in 3.04s
+test power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop ... FAILED
+test short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself ... FAILED
+test result: FAILED. 472 passed; 3 failed; 18 ignored; 0 measured; 12 filtered out; finished in 866.89s
+test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.07s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.01s
+test result: ok. 48 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 61.90s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+alone FAILED: a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches
+alone FAILED: power_loss::a_freeze_after_a_failed_tail_was_ended_early_is_told_whole_after_a_stop
+alone FAILED: short_pool::a_pool_full_of_what_was_written_over_comes_free_by_itself

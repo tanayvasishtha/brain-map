@@ -1,0 +1,53 @@
+{
+ "controls_identical": true,
+ "tics_agreed": 70,
+ "pages_used": 2363,
+ "pages": 32768,
+ "outcomes": {
+  "same": 8927,
+  "linux": 83,
+  "game": 230,
+  "machine": 23,
+  "noticed": 182,
+  "wrong": 5,
+  "picture": 2
+ },
+ "by_owner": {
+  "files": {
+   "same": 1252,
+   "game": 133,
+   "noticed": 167
+  },
+  "game": {
+   "same": 938,
+   "game": 66,
+   "noticed": 15,
+   "wrong": 5,
+   "linux": 2,
+   "picture": 2
+  },
+  "linux": {
+   "same": 6397,
+   "linux": 77,
+   "game": 31,
+   "machine": 23
+  },
+  "other": {
+   "same": 340,
+   "linux": 4
+  }
+ },
+ "ran": 9452,
+ "asked": 9452,
+ "damage": 1,
+ "places": 4,
+ "wrong_first": 24,
+ "median_seconds_each": 2.06,
+ "total_seconds": 3398,
+ "repeated": {
+  "pages": 100,
+  "same_outcome": 100,
+  "same_picture": 100,
+  "differed": []
+ }
+}

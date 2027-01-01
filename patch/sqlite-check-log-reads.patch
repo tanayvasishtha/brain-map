@@ -1,0 +1,78 @@
+--- a/sqlite3.c
++++ b/sqlite3.c
+@@ -68037,8 +68037,44 @@
+   assert( pInfo->aReadMark[0]==0 );
+ }
+ 
+ /*
++** aData[] was just read from frame iFrame of the log. Check it against the
++** checksum in the frame's header, as recovery does. The checksum runs on from
++** one frame to the next, and the frame before holds the value to start from.
++*/
++static int walCheckFrame(Wal *pWal, u32 iFrame, u8 *aData, int szPage){
++  u8 aHdr[WAL_FRAME_HDRSIZE];     /* Header of the frame */
++  u8 aBefore[8];                  /* Checksum of all that comes before it */
++  u32 aCksum[2];
++  int nativeCksum = (pWal->hdr.bigEndCksum==SQLITE_BIGENDIAN);
++  int rc;
++
++  /* The open transaction writes some frames twice. Their checksums follow when
++  ** it commits, and until then only this connection can read them. */
++  if( pWal->iReCksum && iFrame>=pWal->iReCksum ) return SQLITE_OK;
++  rc = sqlite3OsRead(pWal->pWalFd, aBefore, sizeof(aBefore),
++                     iFrame==1 ? 24 : walFrameOffset(iFrame-1, szPage)+16);
++  if( rc==SQLITE_OK ){
++    rc = sqlite3OsRead(pWal->pWalFd, aHdr, sizeof(aHdr),
++                       walFrameOffset(iFrame, szPage));
++  }
++  if( rc!=SQLITE_OK ) return rc;
++  aCksum[0] = sqlite3Get4byte(&aBefore[0]);
++  aCksum[1] = sqlite3Get4byte(&aBefore[4]);
++  walChecksumBytes(nativeCksum, aHdr, 8, aCksum, aCksum);
++  walChecksumBytes(nativeCksum, aData, szPage, aCksum, aCksum);
++  if( memcmp(&pWal->hdr.aSalt, &aHdr[8], 8)!=0
++   || aCksum[0]!=sqlite3Get4byte(&aHdr[16])
++   || aCksum[1]!=sqlite3Get4byte(&aHdr[20])
++  ){
++    sqlite3_log(SQLITE_IOERR_DATA, "checksum of frame %u of the log is wrong", iFrame);
++    return SQLITE_IOERR_DATA;
++  }
++  return SQLITE_OK;
++}
++
++/*
+ ** Copy as much content as we can from the WAL back into the database file
+ ** in response to an sqlite3_wal_checkpoint() request or the equivalent.
+ **
+ ** The amount of information copies from WAL to database might be limited
+@@ -68173,8 +68209,9 @@
+         }
+         iOffset = walFrameOffset(iFrame, szPage) + WAL_FRAME_HDRSIZE;
+         /* testcase( IS_BIG_INT(iOffset) ); // requires a 4GiB WAL file */
+         rc = sqlite3OsRead(pWal->pWalFd, zBuf, szPage, iOffset);
++        if( rc==SQLITE_OK ) rc = walCheckFrame(pWal, iFrame, zBuf, szPage);
+         if( rc!=SQLITE_OK ) break;
+         iOffset = (iDbpage-1)*(i64)szPage;
+         testcase( IS_BIG_INT(iOffset) );
+         rc = sqlite3OsWrite(pWal->pDbFd, zBuf, szPage, iOffset);
+@@ -69516,16 +69553,19 @@
+   int nOut,                       /* Size of buffer pOut in bytes */
+   u8 *pOut                        /* Buffer to write page data to */
+ ){
+   int sz;
++  int rc;
+   i64 iOffset;
+   sz = pWal->hdr.szPage;
+   sz = (sz&0xfe00) + ((sz&0x0001)<<16);
+   testcase( sz<=32768 );
+   testcase( sz>=65536 );
+   iOffset = walFrameOffset(iRead, sz) + WAL_FRAME_HDRSIZE;
+   /* testcase( IS_BIG_INT(iOffset) ); // requires a 4GiB WAL */
+-  return sqlite3OsRead(pWal->pWalFd, pOut, (nOut>sz ? sz : nOut), iOffset);
++  rc = sqlite3OsRead(pWal->pWalFd, pOut, (nOut>sz ? sz : nOut), iOffset);
++  if( rc==SQLITE_OK && nOut>=sz ) rc = walCheckFrame(pWal, iRead, pOut, sz);
++  return rc;
+ }
+ 
+ /*
+ ** Return the size of the database in pages (or zero, if unknown).

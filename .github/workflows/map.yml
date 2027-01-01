@@ -9,7 +9,7 @@ on:
         default: gate
       program:
         type: choice
-        options: [doom, bank]
+        options: [doom, bank, bank-checked]
         default: doom
       damage:
         description: bytes to wreck in each place
@@ -36,6 +36,7 @@ jobs:
             build/virtax-vmm
             build/guest-doom
             build/guest-bank
+            build/guest-bank-checked
             build/freedoom1.wad
           key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
       - name: Build
@@ -49,6 +50,7 @@ jobs:
             build/virtax-vmm
             build/guest-doom
             build/guest-bank
+            build/guest-bank-checked
             build/freedoom1.wad
           key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
       - name: What this server is

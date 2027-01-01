@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the patched vmm and both guests, and fetches the game: infra/build.sh
+# Builds the patched vmm and the guests, and fetches the game: infra/build.sh
 # With the word test, runs the patch's own tests instead of building the vmm.
 # Needs clang, git, curl, python3, protoc and a Rust toolchain.
 set -euo pipefail
@@ -24,7 +24,21 @@ if [ ! -f sqlite/sqlite3.c ]; then
     echo "49d8df366296b203ca3211bc0672cf2a762135bf12710735b6292756b19dffd5  sqlite/font8x8_basic.h" | sha256sum -c --quiet
 fi
 bash "$here/guest/build.sh" doom doomgeneric guest-doom
-bash "$here/guest/build.sh" bank sqlite guest-bank
+if [ ! -f sqlite-checked/sqlite3.c ]; then
+    mkdir -p sqlite-checked
+    cp sqlite/*.[ch] sqlite-checked
+    patch -s sqlite-checked/sqlite3.c "$here/patch/sqlite-check-log-reads.patch"
+fi
+# The same bank twice: on SQLite as it is, and on SQLite that checks what it reads from its log.
+bash "$here/guest/build.sh" bank sqlite guest-bank &
+bash "$here/guest/build.sh" bank sqlite-checked guest-bank-checked
+wait $!
+if [ "${1:-}" = test ]; then # the change to SQLite: no false alarm, and no silent error
+    for which in sqlite sqlite-checked; do
+        clang -O2 -std=gnu11 -I$which "$here/tests/log_check.c" $which/sqlite3.o -lm -o $which/log_check
+        echo "$which" && $which/log_check "$(mktemp -d)"
+    done
+fi
 python3 "$here/patch/apply.py" virtax
 cd virtax
 if [ "${1:-}" = test ]; then

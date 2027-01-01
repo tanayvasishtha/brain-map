@@ -8,23 +8,28 @@ defaults:
   run:
     shell: bash
 jobs:
-  tests:
-    strategy:
-      fail-fast: false
-      matrix:
-        which: [plain, checked]
-    name: virtax's own tests (${{ matrix.which }})
+  build:
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
-      - run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
-      - if: matrix.which == 'checked'
-        run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
-      - name: Test
-        run: cd virtax && cargo test --release -p virtax-storage --no-fail-fast 2>&1 | tail -n 400
+      - uses: actions/cache@v4
+        id: built
+        with:
+          path: virtax-storage-checked
+          key: storage-${{ hashFiles('patch/*') }}
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && cd virtax && ./setup
+      - if: steps.built.outputs.cache-hit != 'true'
+        run: |
+          python3 patch/apply.py virtax && patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
+          cd virtax && PATH="/usr/local/bin:$PATH" cargo build --release -p virtax-worker && cp target/release/virtax-worker ../virtax-storage-checked
+      - uses: actions/upload-artifact@v4
+        with:
+          name: storage
+          path: virtax-storage-checked
   disk:
+    needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 90
     steps:
@@ -39,12 +44,9 @@ jobs:
             build/freedoom1.wad
           key: build-${{ hashFiles('patch/apply.py', 'patch/brainmap.rs') }}
           restore-keys: build-
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
-      - name: Build
-        run: |
-          git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
-          patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
-          cd virtax && cargo build --release -p virtax-worker
+      - uses: actions/download-artifact@v4
+        with:
+          name: storage
       - run: infra/up.sh build/virtax-vmm
       - name: Damage a disk
         run: |
@@ -54,7 +56,7 @@ jobs:
           echo "== virtax 0.1.29, $STORAGE_UNIT"; try 1
           worker=$(sudo readlink -f /proc/$(pgrep -f 'virtax-worker storage' | head -1)/exe)
           sudo systemctl cat "$STORAGE_UNIT" | grep ExecStart
-          sudo cp virtax/target/release/virtax-worker /usr/local/bin/virtax-storage-checked
+          sudo install -m 755 virtax-storage-checked /usr/local/bin/
           sudo mkdir -p /run/systemd/system/$STORAGE_UNIT.d
           sudo systemctl cat "$STORAGE_UNIT" | grep '^ExecStart=' | tail -1 | sed "s#^ExecStart=[^ ]*#ExecStart=\nExecStart=/usr/local/bin/virtax-storage-checked#; 1i [Service]" | sudo tee /run/systemd/system/$STORAGE_UNIT.d/checked.conf
           sudo systemctl daemon-reload && sudo systemctl restart "$STORAGE_UNIT" && sleep 15

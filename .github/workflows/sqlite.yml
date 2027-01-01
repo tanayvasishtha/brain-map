@@ -1,0 +1,42 @@
+name: sqlite
+on: workflow_dispatch
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  # SQLite's own tests of its log, on SQLite as it is and with the change.
+  tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [plain, checked]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tcl-dev
+          curl -fsSL -o src.zip https://sqlite.org/2025/sqlite-src-3500400.zip
+          echo "b7b4dc060f36053902fb65b344bbbed592e64b2291a26ac06fe77eec097850e9  src.zip" | sha256sum -c
+          unzip -q src.zip
+          cd sqlite-src-3500400
+          [ ${{ matrix.which }} = plain ] || patch src/wal.c ../patch/sqlite-check-log-reads.patch
+          ./configure > configure.txt && make -j"$(nproc)" testfixture > make.txt 2>&1 || { tail -n 40 make.txt; exit 1; }
+      - name: Test
+        run: |
+          cd sqlite-src-3500400
+          one() { # each in a folder of its own, as SQLite's own test runner does
+            name=$(basename "$2" .test); mkdir -p "$1/runs/$name"; cd "$1/runs/$name"
+            timeout 900 "$1/testfixture" "$2" > out.txt 2>&1; code=$?
+            echo "$name exit $code $(grep -E 'errors out of' out.txt | tail -n 1)"
+            grep -E '^! ' out.txt | head -n 12 | sed "s/^/    $name /" || true
+          }
+          export -f one
+          ls "$PWD"/test/{wal,e_wal,checkpoint,snapshot,savepoint,pager,corrupt,crash,ioerr}*.test | xargs -P "$(nproc)" -I{} bash -c 'one "$0" "{}"' "$PWD" | tee ../result.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sqlite tests ${{ matrix.which }}
+          path: result.txt

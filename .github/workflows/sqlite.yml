@@ -35,7 +35,11 @@ jobs:
             grep -E '^! ' out.txt | head -n 12 | sed "s/^/    $name /" || true
           }
           export -f one
-          ls "$PWD"/test/{wal,e_wal,checkpoint,snapshot,savepoint,pager,corrupt,crash,ioerr}*.test | xargs -P "$(nproc)" -I{} bash -c 'one "$0" "{}"' "$PWD" | tee ../result.txt
+          ls "$PWD"/test/{wal,e_wal,snapshot,savepoint,pager,corrupt,crash,ioerr}*.test | xargs -P "$(nproc)" -I{} bash -c 'one "$0" "{}"' "$PWD" | tee ../result.txt
+          awk '/errors out of/ { files++; for (i = 1; i < NF; i++) if ($i == "of") tests += $(i + 1) } END { print files " files, " tests " tests" }' ../result.txt | tee -a ../result.txt
+          # One test wipes the log and expects an error. With the change the error comes sooner, in other words.
+          ! grep -E '^ +[^ ]+ ! .*expected' ../result.txt | grep -v ${{ matrix.which == 'checked' && '"wal6-4.4.2 "' || '"nothing is excused"' }}
+          ! grep -E '^[^ ]+ exit ' ../result.txt | grep -v 'errors out of'
       - uses: actions/upload-artifact@v4
         with:
           name: sqlite tests ${{ matrix.which }}

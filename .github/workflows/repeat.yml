@@ -22,11 +22,15 @@ jobs:
       - if: matrix.which != 'plain'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - run: |
-          cd virtax; bin=$(cargo test --release -p virtax-storage --test engine --no-run 2>&1 | grep -oE 'target/release/deps/engine-[0-9a-f]+' | tail -1)
-          bin=$PWD/$bin; ls -l $bin; cd worker/storage
+          cd virtax; cargo test --release -p virtax-storage --test engine --no-run --message-format=json > ../built.json
+          bin=$(jq -r 'select(.executable != null and .target.name == "engine") | .executable' ../built.json | tail -1)
+          test -f "$bin" && test -x "$bin"; echo "$bin"
           name=follow::a_place_kept_for_a_put_and_found_again_as_another_segment_of_the_same_layer_is_another_life
-          export CARGO_MANIFEST_DIR=$PWD
-          $bin --exact $name | tail -30 || true
-          one() { timeout 200 $1 --exact $2 > one-$3.txt 2>&1 && echo ok || { echo FAILED; grep -a -A1 'left:' one-$3.txt | tr '\n' ' ' | head -c 100; echo; }; }
-          export -f one; seq 120 | xargs -P 8 -I{} bash -c "one $bin $name {}" > all.txt
-          echo "RESULT failed $(grep -c FAILED all.txt) of $(grep -cE '^(ok|FAILED)$' all.txt)"; sort all.txt | uniq -c; grep -L 'test result: ok' one-*.txt | head -1 | xargs -r tail -n 20
+          cd worker/storage; export CARGO_MANIFEST_DIR=$PWD; mkdir -p $RUNNER_TEMP/out; export bin name
+          timeout 200 "$bin" --exact $name | tee ../../../first.txt | tail -5 || true
+          grep -q 'running 1 test' ../../../first.txt
+          one() { timeout 200 "$bin" --exact $name > $RUNNER_TEMP/out/$1.txt 2>&1 || true; }
+          export -f one; seq 120 | xargs -P 8 -I{} bash -c "one {}"
+          cd $RUNNER_TEMP/out
+          echo "RESULT passed $(grep -al 'test result: ok. 1 passed' *.txt | wc -l) failed $(grep -al 'test result: FAILED' *.txt | wc -l) of $(ls | wc -l)"
+          grep -ahE '^  left:|^ right:|panicked at' *.txt | sed 's/([0-9]*)//' | sort | uniq -c | head -8 || true

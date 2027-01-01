@@ -1,7 +1,7 @@
 name: test
 on:
   push:
-    paths: [patch/**, guest/**, runner/**, tests/**, infra/build.sh, .github/workflows/test.yml]
+    paths: [patch/**, guest/**, runner/**, diskcheck/**, tests/**, infra/build.sh, .github/workflows/test.yml]
 permissions:
   contents: read
 jobs:
@@ -10,6 +10,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tests/test_runner.py
+  diskcheck:
+    runs-on: ubuntu-26.04
+    strategy:
+      matrix:
+        build: [-O2 -Wall -Wextra -Werror, "-O1 -g -fsanitize=address,undefined -fno-sanitize-recover"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cc ${{ matrix.build }} -pthread diskcheck/diskcheck.c -o built && python3 tests/test_diskcheck.py built
   patch:
     runs-on: ubuntu-26.04
     steps:

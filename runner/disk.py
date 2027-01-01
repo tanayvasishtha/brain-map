@@ -170,4 +170,5 @@ def main() -> None:
             "pool": "".join("r" if number in kept else "w" for number in range(BLOCKS)), "seconds": seconds}))
 
 
-main()
+if __name__ == "__main__":
+    main()

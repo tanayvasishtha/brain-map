@@ -6,6 +6,14 @@ on:
         description: Run virtax's own storage tests too (about an hour)
         type: boolean
         default: true
+      change:
+        description: Try the change to virtax
+        type: boolean
+        default: true
+      check:
+        description: Try diskcheck on virtax as released
+        type: boolean
+        default: true
 permissions:
   contents: read
 defaults:
@@ -79,7 +87,35 @@ jobs:
             virtax-storage-plain
             virtax-storage-checked
             virtax-vmm
+  check:
+    if: inputs.check
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        trial: [1, 2, 3]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: storage
+      - run: cc -O2 -Wall -Wextra -Werror -pthread diskcheck/diskcheck.c -o built
+      - run: chmod +x virtax-vmm && infra/up.sh virtax-vmm
+      - name: Damage a disk, and repair it
+        run: |
+          source .virtax/env
+          export STORAGE_UNIT=$(ps -o unit= -p $(pgrep -f 'virtax-worker storage' | head -1) | xargs)
+          sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" STORAGE_UNIT="$STORAGE_UNIT" TRIAL=${{ matrix.trial }} python3 runner/disk_check.py ./built | tee check-${{ matrix.trial }}.txt
+      - if: always()
+        run: sudo find /var/lib/virtax/storage -maxdepth 3 | head -n 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: check ${{ matrix.trial }}
+          path: check-*.txt
   disk:
+    if: inputs.change
     needs: build
     runs-on: ubuntu-26.04
     timeout-minutes: 90

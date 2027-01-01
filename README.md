@@ -105,40 +105,45 @@ virtax writes each disk as a log. Every write gets a checksum, and the data is k
 
 The second row shows what virtax does well. When its storage server starts, it reads back what was written since its last checkpoint. It finds a checksum that does not match there, and goes on from the pool's copy. What lies before the checkpoint is not read back. In two earlier trials on 0.1.29 a point was taken first, and all 1,000 blocks stayed wrong after the restart (`results/disk-trial-0.1.29-*`).
 
-The table is one trial. Two more gave the same numbers in every row, and the pool was right again after 22 and 12 seconds.
+The table is one trial (`results/disk-trial-4-*`). Three more with earlier versions of the change gave the same numbers in every row. In the four of them the pool was right again after 20, 12, 22 and 41 seconds.
 
-**The change.** About 1,000 lines in virtax's storage server, and 16 tests.
+**The change.** About 1,200 lines in virtax's storage server, and 19 tests.
 
 - **Reads.** The first read of a piece of the log checks all of it against the checksum virtax wrote, and keeps a checksum for each 4 KiB block. Later reads check only the blocks they take. A block that does not match is read from the pool. If that copy matches, the machine gets it and the server's copy is written again. If neither matches, the read fails.
 - **Two half-damaged copies.** virtax writes one checksum for up to 4 MiB. When neither copy of such a piece matches it, the two are compared, and the right blocks are picked from both by trying which mix gives the checksum. This is tried with up to 12 blocks that differ. If no mix gives it, all of that piece is refused.
-- **The patrol.** A machine reads the server's copy, so damage in the pool stays unseen until it is the only copy left. A background thread reads both copies of each disk in use, one segment of at most 64 MiB every 10 seconds. What the pool has wrong is written to it again from the server's copy.
+- **The patrol.** A machine reads the server's copy, so damage in the pool stays unseen until it is the only copy left. A background thread reads both copies of each disk in use, one segment of at most 64 MiB every 10 seconds. What the pool has wrong is written to it again from the server's copy. It checks the blocks that hold the checksums as well: where the pool's is damaged, the data it speaks for is written again with a new one.
 - **The cleaner.** virtax moves old data to free space, and would have given damaged data a new, valid checksum there. That path checks first.
 
-**What it costs.** Medians of 7 in seconds, timed inside a machine, in two runs on two runners.
+**What it costs.** Medians of 8 rounds, timed inside a machine and past its cache. The two versions were built from the same source in the same way, and took turns on one server with the same disk and files (`runner/disk_cost.py`).
 
 | | virtax 0.1.30 | With the change |
 |---|---|---|
-| Write 512 MiB, 1 MiB at a time | 4.11 and 7.60 | 4.23 and 9.03 |
-| Write 64 MiB, 4 KiB at a time | 2.13 and 3.31 | 2.22 and 2.03 |
-| Read 512 MiB | 0.24 and 0.17 | 0.26 and 0.19 |
-| Read 64 MiB that was written 4 KiB at a time | 0.03 and 0.02 | 0.03 and 0.02 |
-| The same 512 MiB, first read after the storage server was started | 0.40 and 0.42 | 0.44 and 0.49 |
-| The same 64 MiB, first read after the start | 0.02 and 0.02 | 0.06 and 0.05 |
+| 4 KiB reads at random, median and 99th percentile | 58.6 and 93.0 µs | 59.6 and 92.5 µs |
+| The same, where the data was written 4 KiB at a time | 59.0 and 92.8 µs | 59.6 and 94.1 µs |
+| 4 KiB writes at random, median and 99th percentile | 87.3 and 375.9 µs | 98.3 and 385.2 µs |
+| Read 512 MiB from end to end | 0.143 s | 0.185 s |
+| Read 64 MiB that was written 4 KiB at a time | 0.038 s | 0.047 s |
+| Write 512 MiB | 4.14 s | 4.16 s |
+| First read of the 512 MiB after the storage server was started | 0.156 s | 0.341 s |
+| First read of the 64 MiB after the start | 0.039 s | 0.054 s |
 
-So a large read takes about a tenth longer. The first read after a start has to find the checksums first, and for small writes that made it two to three times as slow. The writes vary too much between runs to show a difference. In memory the change keeps 4 bytes for each 4 KiB block, and 16 more for each separate write. The server's memory at the end was no higher with it.
+A small read takes one microsecond more and a small write 11. Reading a large file from end to end is where it shows, at 2.9 GB a second instead of 3.8. The first read after a start checks each write whole, and takes about twice as long for the large file.
 
 **Limits.**
 
 - Each trial ran on one server, with a pool in a file on the same server.
-- A piece of a disk that is still on its way from the pool is passed on unchecked, as before. So is a piece whose checksums lie in a part that is not on the server yet. This matters for disks that were moved or made from a point, whose data comes over as it is needed.
+- A piece of a disk that is still on its way from the pool is passed on unchecked, as before. So is a piece whose checksums lie in a part that is not on the server yet, or are damaged there while the pool cannot be reached. This matters for disks that were moved or made from a point, whose data comes over as it is needed.
 - A block that is wrong in both copies is refused alone only if the server read or wrote it since it was last started. After a start, up to 4 MiB around it is refused.
 - Damage to a block before it has reached the pool cannot be repaired: no second copy exists yet. The read fails, and is never wrong.
 - If the block with the checksums is damaged in both copies, the writes it describes are refused.
-- The patrol reads only disks that a machine can write to. It leaves captured points alone.
+- The patrol reads only disks that a machine can write to. It leaves captured points alone. At its pace, 1 TiB in use takes about two days to go over once.
+- The checksums stay in memory: about 1 GiB for each TiB read or written since the storage server started.
 - virtax's documentation does not promise to find damage like this. Many disks and stores find most of it themselves before virtax would see it.
 - The change has not been sent to virtax's makers.
 
-**virtax's own tests.** The eight new tests that can run without the change all fail on 0.1.30, and all 16 pass with it. The largest group of storage tests has 475 others that run, and some of them fail on GitHub's runners without the change as well: 2, 3 and 3 in three full runs on 0.1.30, and 1, 3 and 3 with the change. Most are the same tests on both sides; `results/virtax-tests.txt` names them. One, `a_region_written_over_and_over`, failed in one of the three runs without the change and in two with it. It fails where it compares the number of log files on the server with the number of segments in the pool, not where it compares data.
+**virtax's own tests.** The change comes with 19 tests, and all of them pass. The eight that need nothing new from virtax were also run on 0.1.30 as released, and all eight fail there. The largest group of storage tests has 475 others that run, and some of them fail on GitHub's runners without the change too. In three full runs each, 0.1.30 failed 2, 3 and 2 of them, and with the change it was 1, 0 and 1. `results/virtax-tests.txt` names them.
+
+**A leak it led to.** One of those tests, `a_region_written_over_and_over`, seemed to fail more often with an early version of this change. The cause was in virtax. When a segment of the log is no longer needed, its file on the server is deleted. A sync of that segment that was already on its way then made the file again, empty but at its full size, and nothing removed it after that. The change only made this more likely. Now a sync makes no file. The same test, 60 times on five runners: 20 failures on 0.1.30 as released, none with the change (`results/leak.txt`).
 
 ## How it works
 

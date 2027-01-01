@@ -1,0 +1,12 @@
+GitHub run 53169021167: a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches, 12 times on each of five runners a side.
+A run failed if the server still held files of segments that were given back, 10 seconds after everything had settled.
+with the change (runner 1): 0 of 12 failed
+with the change (runner 2): 0 of 12 failed
+with the change (runner 3): 0 of 12 failed
+with the change (runner 4): 0 of 12 failed
+with the change (runner 5): 0 of 12 failed
+0.1.30 as released (runner 1): 1 of 12 failed
+0.1.30 as released (runner 2): 0 of 12 failed
+0.1.30 as released (runner 3): 0 of 12 failed
+0.1.30 as released (runner 4): 12 of 12 failed
+0.1.30 as released (runner 5): 7 of 12 failed

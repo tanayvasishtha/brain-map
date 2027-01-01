@@ -41,7 +41,7 @@ jobs:
           grep -aE '^test result' ../tests.txt | cut -c1-120
       - name: Each test that failed, alone
         run: |
-          cd virtax; sed -n '/^failures:$/,$p' ../tests.txt | grep -aoE '^    [a-z_0-9:]+$' | sort -u > ../failed.txt
+          cd virtax; sed -n '/^failures:$/,$p' ../tests.txt | grep -aoE '^    [a-z_0-9:]+$' | sort -u > ../failed.txt || true # none failed
           while read -r name; do
             cargo test --release -p virtax-storage --test engine -- --exact "$name" --test-threads 1 < /dev/null > ../one.txt 2>&1 && echo "alone ok: $name" || { echo "alone FAILED: $name"; grep -a -A4 'panicked at' ../one.txt | cut -c1-300; }
           done < ../failed.txt | tee -a ../tests.txt

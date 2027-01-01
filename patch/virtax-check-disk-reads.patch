@@ -577,7 +577,7 @@ index 0000000..7e0a231
 +    }
 +}
 diff --git a/worker/storage/src/engine/store.rs b/worker/storage/src/engine/store.rs
-index 15d4811..4542795 100644
+index 15d4811..eb90a2f 100644
 --- a/worker/storage/src/engine/store.rs
 +++ b/worker/storage/src/engine/store.rs
 @@ -119,6 +119,8 @@ pub enum StoreError {
@@ -648,7 +648,7 @@ index 15d4811..4542795 100644
          let place = self
              .place(self.ordinal(at))
              .ok_or(StoreError::NoSegment(at))?;
-@@ -3774,6 +3805,17 @@ mod tests {
+@@ -3774,6 +3805,20 @@ mod tests {
          assert!(!store.dir().join("1").exists(), "a read makes no file");
      }
  
@@ -660,7 +660,10 @@ index 15d4811..4542795 100644
 +        store.write_local(0, &[7; 4096]).expect("a write");
 +        store.give_back(0).expect("given back");
 +        store.sync(0).expect("a sync of what is gone");
-+        assert!(!store.dir().join("0").exists(), "the sync made the file again");
++        assert!(
++            !store.dir().join("0").exists(),
++            "the sync made the file again"
++        );
 +    }
 +
      /// A copy whose record cannot be read is not cleared by an open from

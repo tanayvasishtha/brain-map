@@ -85,8 +85,8 @@ def main() -> None:
     boot = cluster.vx_json("disk", "from-image", cluster.IMAGE, "--name", "trial")["id"]
     data = cluster.vx_json("disk", "create", "1G", "--name", "known")["id"]
     cluster.vx("disk", "wait", boot), cluster.vx("disk", "wait", data)
-    machine = cluster.vx_json("machine", "create", boot, "--name", "trial", "--memory", "256M", "--wait", "--", "sleep", "1000000")["id"]
-    cluster.vx("machine", "plug", machine, "block", "data", data, "--mount", "/data")
+    machine = cluster.vx_json("machine", "create", boot, "--name", "trial", "--memory", "256M", "--block", f"data={data}:/data", "--wait", "--", "sleep", "1000000")["id"]
+    say("mounted", cluster.inside(machine, "mount | grep /data"))
     cluster.put(machine, "/data/known", b"".join(block(number) for number in range(BLOCKS)))
     say("before any damage", read(machine, set()))
     time.sleep(20)  # for the push to the pool
@@ -112,7 +112,7 @@ def main() -> None:
     own = {name: cluster.vx_json("disk", "copy", disk, "--name", f"again-{name}")["id"] for name, disk in disks.items()}
     for disk in own.values():
         cluster.vx("disk", "wait", disk)
-    more = [word for name, disk in own.items() if name != "boot" for word in ("--disk", f"{name}={disk}")]
+    more = [word for name, disk in own.items() if name != "boot" for word in ("--block", f"{name}={disk}:/data")]
     try:
         other = cluster.vx_json("machine", "create", own["boot"], "--point", point, "--name", "again", *more)["id"]
         time.sleep(5)

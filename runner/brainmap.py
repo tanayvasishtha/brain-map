@@ -286,9 +286,9 @@ def guard(state: dict, on: bool, touched: list[int] = (), rest_us: int = 0) -> N
 
 def guarded(state: dict, touched: list[int], chosen: list[int], frames: dict[int, bytes], out: pathlib.Path) -> dict:
     """Every page with the guard and without, from one capture. First whether the guard leaves undamaged copies alone."""
-    state = state | {"at_once": 3}  # each guard keeps a processor busy
-    guard(state, True, touched)
-    left = many(state, [None] * 40)
+    fewer = state | {"at_once": 3}  # each guard keeps a processor busy
+    guard(fewer, True, touched)
+    left = many(fewer, [None] * 40)
     alone = {
         "ran": len(left),
         "put_right": sum(len(one["report"].mended) for one in left),
@@ -299,7 +299,7 @@ def guarded(state: dict, touched: list[int], chosen: list[int], frames: dict[int
         "unsure": statistics.median(one["report"].guard[2] for one in left),
     }
     print(json.dumps({"undamaged": alone}), flush=True)
-    with_guard = {one["block"]: one for one in every(state, chosen)}
+    with_guard = {one["block"]: one for one in every(fewer, chosen)}
     guard(state, False)
     without = {one["block"]: one for one in every(state, chosen)}
     rows, moved = [], {}

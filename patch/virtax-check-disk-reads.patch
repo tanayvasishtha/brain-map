@@ -152,10 +152,10 @@ index 2cd1848..18ac6e0 100644
  pub use room::RoomKept;
 diff --git a/worker/storage/src/engine/patrol.rs b/worker/storage/src/engine/patrol.rs
 new file mode 100644
-index 0000000..ad607b2
+index 0000000..dfa94b0
 --- /dev/null
 +++ b/worker/storage/src/engine/patrol.rs
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,317 @@
 +//! Reads the pool's copy of the live layers before it is needed.
 +//!
 +//! A live layer's log is read from this worker's copy, so damage in the
@@ -171,8 +171,9 @@ index 0000000..ad607b2
 +
 +use super::cluster::LayerName;
 +use super::engine::Engine;
-+use super::format::Extent;
++use super::format::{BLOCK, BLOCK_U64, Extent};
 +use super::layer::{AppendError, CopyFor, Layer, Moving};
++use super::shared::Shared;
 +use super::store::StoreError;
 +use super::sums::{Found, Missing};
 +
@@ -181,6 +182,9 @@ index 0000000..ad607b2
 +const REST: Duration = Duration::from_secs(10);
 +/// The most read at once of each copy.
 +const STEP: u64 = 256 << 10;
++/// How many steps in a row may fail before the rest of a segment is left for
++/// the next pass: the pool is away.
++const FAILING_MOST: u32 = 3;
 +
 +/// What a patrol came upon.
 +#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -208,20 +212,54 @@ index 0000000..ad607b2
 +    data: Vec<u8>,
 +}
 +
++/// A piece of the pool's copy of the log, from `at`.
++struct Pooled {
++    at: u64,
++    bytes: Vec<u8>,
++    /// Which of its blocks could not be read.
++    unread: Vec<bool>,
++}
++
++impl Pooled {
++    fn has(&self, at: u64, right: &[u8]) -> bool {
++        let from = (at - self.at) as usize;
++        let to = from + right.len();
++        self.bytes[from..to] == *right && !self.unread[from / BLOCK..to.div_ceil(BLOCK)].contains(&true)
++    }
++}
++
++/// Where the patrol is: a segment of a layer, and the last one of its turn.
++struct Step {
++    layer: LayerName,
++    ordinal: u32,
++    /// Set as the turn begins, or a layer written to as fast as it is
++    /// patrolled would keep all the others waiting.
++    last: u32,
++}
++
 +impl Layer {
-+    /// Checks what the map reaches in segment `ordinal`, of `segment` bytes,
-+    /// here and in the pool.
-+    fn patrol(&self, ordinal: u32, segment: u64) -> Result<Patrolled, AppendError> {
-+        let from = u64::from(ordinal) * segment;
++    /// Checks what the map reaches in segment `ordinal`, here and in the pool.
++    fn patrol(&self, ordinal: u32, shared: &Shared) -> Result<Patrolled, AppendError> {
++        let from = u64::from(ordinal) * shared.segment;
 +        let mut seen = Patrolled::default();
++        let mut failing = 0;
 +        let mut cursor = Some((from, 0));
 +        while let Some(at) = cursor {
-+            let (extents, next) = self.placed_from(at, from + segment);
++            let (extents, next) = self.placed_from(at, from + shared.segment);
 +            for extent in extents {
 +                let mut done = 0;
-+                while done < extent.sectors {
++                while done < extent.sectors && !shared.is_stopped() {
 +                    let sectors = (extent.sectors - done).min(STEP / 512);
-+                    self.patrol_step(&extent, done, sectors, &mut seen)?;
++                    match self.patrol_step(&extent, done, sectors, &mut seen) {
++                        Ok(()) => failing = 0,
++                        Err(AppendError::Store(error)) => {
++                            failing += 1;
++                            if failing == FAILING_MOST {
++                                return Err(AppendError::Store(error));
++                            }
++                        }
++                        Err(error) => return Err(error),
++                    }
 +                    done += sectors;
 +                }
 +            }
@@ -240,16 +278,25 @@ index 0000000..ad607b2
 +        let Some(place) = extent.place.map(|place| place + done * 512) else {
 +            return Ok(());
 +        };
++        let end = place + sectors * 512;
++        let ordinal = self.store.ordinal(place);
++        let (Some(pushed), Some(spot)) = (self.live_pushed(), self.store.place(ordinal)) else {
++            return Ok(());
++        };
++        if pushed < end {
++            return Ok(());
++        }
++        // Read before the segment is held: what gives segments back would wait
++        // for the pool, and the machine's reads for it.
++        let pooled = self.pooled(place, end, pushed)?;
 +        let again = {
 +            // No segment is given back while this is held.
 +            let _reading = self.reading();
-+            let end = place + sectors * 512;
-+            if self.live_pushed().is_none_or(|pushed| pushed < end)
-+                || self.store.place(self.store.ordinal(place)).is_none()
-+            {
++            let now = self.store.place(ordinal);
++            if now.is_none_or(|now| now.name != spot.name || now.at != spot.at) {
 +                return Ok(());
 +            }
-+            self.compare(place, extent.sector + done, end, seen)?
++            self.compare(place, extent.sector + done, end, &pooled, seen)?
 +        };
 +        if again.moving.is_empty() {
 +            return Ok(());
@@ -263,25 +310,51 @@ index 0000000..ad607b2
 +        Ok(())
 +    }
 +
++    /// Reads the pool's copy of the log from `place` to `end`, and a block more
++    /// on either side: what the map reaches may begin or end within one.
++    fn pooled(&self, place: u64, end: u64, pushed: u64) -> Result<Pooled, StoreError> {
++        let segment = self.store.segment_size();
++        let from = (place / segment * segment).max(place.saturating_sub(BLOCK_U64));
++        let to = (end + BLOCK_U64).min(pushed).min((place / segment + 1) * segment);
++        let mut bytes = vec![0; (to - from) as usize];
++        let mut unread = vec![false; bytes.len().div_ceil(BLOCK)];
++        if let Err(error) = self.store.read_pooled(from, &mut bytes) {
++            // One bad place of the pool's disk fails all of the read.
++            for (index, block) in bytes.chunks_mut(BLOCK).enumerate() {
++                let at = from + (index * BLOCK) as u64;
++                unread[index] = self.store.read_pooled(at, block).is_err();
++            }
++            if !unread.contains(&false) {
++                return Err(error);
++            }
++        }
++        Ok(Pooled {
++            at: from,
++            bytes,
++            unread,
++        })
++    }
++
 +    /// Checks the log from `place` to `end`, which the map sends the sectors
-+    /// from `sector` to, and gathers what the pool has wrong.
++    /// from `sector` to, puts right what this worker's copy has wrong, and
++    /// gathers what the pool has wrong.
 +    fn compare(
 +        &self,
 +        place: u64,
 +        sector: u64,
 +        end: u64,
++        pooled: &Pooled,
 +        seen: &mut Patrolled,
 +    ) -> Result<Again, StoreError> {
 +        let mut again = Again::default();
-+        let mut pooled = vec![0; (end - place) as usize];
-+        self.store.read_pooled(place, &mut pooled)?;
 +        let mut at = place;
 +        while at < end {
 +            let run = match self.run_at(at, Missing::Read)? {
 +                Found::Run(run) => run,
-+                Found::Damaged(hole_end) => {
-+                    seen.lost += 1;
-+                    at = hole_end;
++                Found::Damaged(damaged_end) => {
++                    let to = damaged_end.min(end);
++                    seen.lost += (to - at).div_ceil(BLOCK_U64);
++                    at = to;
 +                    continue;
 +                }
 +                Found::NotHere(_) | Found::Nothing => return Ok(again),
@@ -289,22 +362,19 @@ index 0000000..ad607b2
 +            while at < end.min(run.end()) {
 +                let (block, block_end, sum) = run.block(at);
 +                let to = block_end.min(end);
-+                seen.checked += to - at;
-+                let right = match sum {
-+                    Some(sum) => self.right_in_both(block, block_end, sum, place, &pooled),
-+                    None => Err(StoreError::Damaged(block)),
-+                };
-+                match right {
-+                    Ok(None) => {}
-+                    Ok(Some(right)) => {
-+                        again.moving.push(Moving {
-+                            sector: sector + (at - place) / 512,
-+                            sectors: (to - at) / 512,
-+                            from: at,
-+                            offset: again.data.len(),
-+                        });
-+                        let part = (at - block) as usize..(to - block) as usize;
-+                        again.data.extend_from_slice(&right[part]);
++                match self.right(block, (block_end - block) as usize, sum) {
++                    Ok(right) => {
++                        seen.checked += to - at;
++                        if !pooled.has(block, &right) {
++                            again.moving.push(Moving {
++                                sector: sector + (at - place) / 512,
++                                sectors: (to - at) / 512,
++                                from: at,
++                                offset: again.data.len(),
++                            });
++                            let part = (at - block) as usize..(to - block) as usize;
++                            again.data.extend_from_slice(&right[part]);
++                        }
 +                    }
 +                    Err(StoreError::Damaged(_)) => seen.lost += 1,
 +                    Err(error) => return Err(error),
@@ -313,29 +383,6 @@ index 0000000..ad607b2
 +            }
 +        }
 +        Ok(again)
-+    }
-+
-+    /// Checks a block here, putting it right from the pool where it is wrong,
-+    /// and in the pool, of which `pooled` was read from `place`. Answers its
-+    /// bytes if the pool has them wrong.
-+    fn right_in_both(
-+        &self,
-+        block: u64,
-+        block_end: u64,
-+        sum: u32,
-+        place: u64,
-+        pooled: &[u8],
-+    ) -> Result<Option<Vec<u8>>, StoreError> {
-+        let right = self.right(block, (block_end - block) as usize, sum)?;
-+        let pool_right = match block >= place && block_end <= place + pooled.len() as u64 {
-+            true => pooled[(block - place) as usize..(block_end - place) as usize] == right,
-+            false => {
-+                let mut all = vec![0; right.len()];
-+                self.store.read_pooled(block, &mut all)?;
-+                all == right
-+            }
-+        };
-+        Ok((!pool_right).then_some(right))
 +    }
 +}
 +
@@ -353,34 +400,36 @@ index 0000000..ad607b2
 +
 +    /// Checks the segment that comes after `after`, in the order of the live
 +    /// layers' names: none after the last.
-+    fn patrol_next(
-+        &self,
-+        after: Option<&(LayerName, u32)>,
-+    ) -> Option<((LayerName, u32), Patrolled)> {
-+        let (layer, ordinal) = self
++    fn patrol_next(&self, after: Option<&Step>) -> Option<(Step, Patrolled)> {
++        let (layer, step) = self
 +            .open_layers()
 +            .into_iter()
-+            .filter(|layer| layer.live_pushed().is_some())
-+            .filter(|layer| after.is_none_or(|(name, _)| layer.name >= *name))
++            .filter(|layer| after.is_none_or(|after| layer.name >= after.layer))
 +            .find_map(|layer| {
-+                let past = after
-+                    .filter(|(name, _)| *name == layer.name)
-+                    .map(|(_, ordinal)| *ordinal);
-+                let next = layer
-+                    .live_segments()
-+                    .into_iter()
-+                    .find(|ordinal| past.is_none_or(|past| *ordinal > past))?;
-+                Some((layer, next))
++                let past = after.filter(|after| after.layer == layer.name);
++                let last = match past {
++                    Some(past) => past.last,
++                    None => layer.store.ordinal(layer.live_pushed()?),
++                };
++                let ordinal = layer.live_segments().into_iter().find(|ordinal| {
++                    *ordinal <= last && past.is_none_or(|past| *ordinal > past.ordinal)
++                })?;
++                let step = Step {
++                    layer: layer.name.clone(),
++                    ordinal,
++                    last,
++                };
++                Some((layer, step))
 +            })?;
-+        let seen = match layer.patrol(ordinal, self.shared.segment) {
++        let seen = match layer.patrol(step.ordinal, &self.shared) {
 +            Ok(seen) => seen,
 +            Err(AppendError::Sealed | AppendError::Ended) => Patrolled::default(),
 +            Err(AppendError::Store(error)) => {
-+                tracing::warn!(layer = %layer.name, ordinal, %error, "a segment was not patrolled: the next pass tries it again");
++                tracing::warn!(layer = %layer.name, ordinal = step.ordinal, %error, "a segment was not patrolled to its end: the next pass tries it again");
 +                Patrolled::default()
 +            }
 +        };
-+        Some(((layer.name.clone(), ordinal), seen))
++        Some((step, seen))
 +    }
 +
 +    /// Patrols the live layers on a thread of its own until the engine stops.
@@ -460,10 +509,10 @@ index 15d4811..90921cb 100644
              .ok_or(StoreError::NoSegment(at))?;
 diff --git a/worker/storage/src/engine/sums.rs b/worker/storage/src/engine/sums.rs
 new file mode 100644
-index 0000000..1702db6
+index 0000000..3062f40
 --- /dev/null
 +++ b/worker/storage/src/engine/sums.rs
-@@ -0,0 +1,616 @@
+@@ -0,0 +1,662 @@
 +//! Checks what is read of a layer's log against the checksums its batches
 +//! were written with.
 +//!
@@ -473,9 +522,13 @@ index 0000000..1702db6
 +//! that does not match is read from the pool, and if that copy matches, this
 +//! worker's copy is written again from it. If neither matches, the read fails.
 +//!
-+//! A read asks nothing more of the pool than it did: what is still on its way
-+//! from there is checked by the reads that find it here. The cleaner checks
-+//! all it moves, wherever it lies.
++//! A machine's read asks nothing more of the pool than it did, unless it finds
++//! damage. What is still on its way from there is passed on as it comes, and so
++//! is what lies in a segment whose start is not here yet: the checksums are
++//! found from there on. The cleaner and the patrol read whatever they need.
++//!
++//! Only what both copies were read for and have wrong is called damaged. A read
++//! that failed says nothing about the data, and nothing is remembered of it.
 +//!
 +//! Lock order: a segment's checksums are locked under the log, never the other
 +//! way round.
@@ -550,12 +603,11 @@ index 0000000..1702db6
 +    Nothing,
 +}
 +
-+/// A run of data, and the checksums of its blocks: none for one that neither
-+/// copy is known to have right.
++/// A run of data, and the checksums of its blocks.
 +pub(super) struct Checked {
 +    start: u64,
 +    end: u64,
-+    sums: Vec<Option<u32>>,
++    sums: Vec<u32>,
 +}
 +
 +impl Checked {
@@ -564,7 +616,7 @@ index 0000000..1702db6
 +    }
 +
 +    /// The block that holds `at`: where it starts and ends, and its checksum.
-+    pub(super) fn block(&self, at: u64) -> (u64, u64, Option<u32>) {
++    pub(super) fn block(&self, at: u64) -> (u64, u64, u32) {
 +        let index = (at - self.start) / BLOCK_U64;
 +        let block = self.start + index * BLOCK_U64;
 +        let end = (block + BLOCK_U64).min(self.end);
@@ -654,14 +706,13 @@ index 0000000..1702db6
 +    }
 +
 +    /// The checksums of the blocks of a run, if they are known.
-+    fn known(&self, run: Run) -> Result<Vec<Option<u32>>, u32> {
++    fn known(&self, run: Run) -> Result<Vec<u32>, u32> {
 +        let blocks = (run.sectors as usize * 512).div_ceil(BLOCK);
 +        match run.known {
-+            Known::Whole(crc) if blocks == 1 => Ok(vec![Some(crc)]),
++            Known::Whole(crc) if blocks == 1 => Ok(vec![crc]),
 +            Known::Whole(crc) => Err(crc),
 +            Known::Blocks(first) => {
-+                let sums = &self.blocks[first as usize..][..blocks];
-+                Ok(sums.iter().copied().map(Some).collect())
++                Ok(self.blocks[first as usize..][..blocks].to_vec())
 +            }
 +        }
 +    }
@@ -694,11 +745,16 @@ index 0000000..1702db6
 +    NotHere,
 +    /// The descriptor before the data asked for is whole in no copy.
 +    Damaged,
++    /// A read failed on the way.
++    Unread(StoreError),
 +}
 +
 +/// A piece of the log that was read to find descriptors in.
 +#[derive(Default)]
 +struct Window {
++    /// The batches are longer than a window: no more than a descriptor of each
++    /// is read.
++    sparse: bool,
 +    at: u64,
 +    bytes: Vec<u8>,
 +}
@@ -726,7 +782,6 @@ index 0000000..1702db6
 +                let (block, block_end, sum) = run.block(at);
 +                let (from, to) = (at, block_end.min(end));
 +                let asked = (from - place) as usize..(to - place) as usize;
-+                let sum = sum.ok_or_else(|| self.damaged(block))?;
 +                // A read of part of a block is checked by reading all of it.
 +                let right = match (from, to) == (block, block_end) {
 +                    true => data_crc(&data[asked.clone()]) == sum,
@@ -752,18 +807,26 @@ index 0000000..1702db6
 +    /// which are then written over this worker's.
 +    pub(super) fn right(&self, at: u64, len: usize, sum: u32) -> Result<Vec<u8>, StoreError> {
 +        let mut data = vec![0; len];
-+        self.store
-+            .read_through(at, &mut data, self.pushed_where_failed())?;
-+        if data_crc(&data) == sum {
++        let here = self
++            .store
++            .read_through(at, &mut data, self.pushed_where_failed());
++        if here.is_ok() && data_crc(&data) == sum {
 +            return Ok(data);
 +        }
-+        let pooled = self.store.read_pooled(at, &mut data);
-+        if pooled.is_err() || data_crc(&data) != sum {
-+            return Err(self.damaged(at));
++        match self.store.read_pooled(at, &mut data) {
++            Ok(()) if data_crc(&data) == sum => {}
++            Ok(()) | Err(StoreError::NoSegment(_)) => return Err(self.damaged(at)),
++            Err(error) => return Err(error),
 +        }
 +        if self.store.is_here(at) && self.store.is_here(at + len as u64 - 1) {
-+            self.store.write_local(at, &data)?;
-+            tracing::warn!(layer = %self.name, at, len, "data of this worker's copy did not match its checksum and was written again from the pool");
++            match self.store.write_local(at, &data) {
++                Ok(()) => {
++                    tracing::warn!(layer = %self.name, at, len, "data of this worker's copy did not match its checksum and was written again from the pool");
++                }
++                Err(error) => {
++                    tracing::warn!(layer = %self.name, at, len, %error, "data of this worker's copy does not match its checksum and could not be written again: it was read from the pool");
++                }
++            }
 +        }
 +        Ok(data)
 +    }
@@ -786,6 +849,11 @@ index 0000000..1702db6
 +                    Walked::There => {}
 +                    Walked::NotHere => return Ok(Found::NotHere(u64::MAX)),
 +                    Walked::Damaged => return Ok(Found::Damaged(at + 512)),
++                    Walked::Unread(error) if missing == Missing::Leave => {
++                        tracing::warn!(layer = %self.name, at, %error, "the checksums of the log could not be read, and a read of it was not checked");
++                        return Ok(Found::NotHere(u64::MAX));
++                    }
++                    Walked::Unread(error) => return Err(error),
 +                }
 +                if let Some(end) = segment.hole_at(at - first) {
 +                    return Ok(Found::Damaged(first + end));
@@ -809,37 +877,58 @@ index 0000000..1702db6
 +        if missing == Missing::Leave && !here {
 +            return Ok(Found::NotHere(start + len));
 +        }
-+        let sums = self.blocks_of(start, len as usize, crc, pushed)?;
-+        if let Some(all) = sums.iter().copied().collect::<Option<Vec<u32>>>() {
-+            let mut segment = held(&segment);
-+            if let Some(index) = segment.run_at(u64::from(run.at) * 512)
-+                && let Known::Whole(now) = segment.runs[index].known
-+                && now == crc
-+            {
-+                segment.runs[index].known = segment.keep(all.into_iter());
++        let sums = match self.blocks_of(start, len as usize, crc, pushed) {
++            Ok(Some(sums)) => sums,
++            Ok(None) => return Ok(Found::Damaged(start + len)),
++            // Part of the run cannot be read here and the pool is away, which
++            // says nothing against what was asked for and was read.
++            Err(error) if missing == Missing::Leave && !matches!(error, StoreError::Pool(_)) => {
++                tracing::warn!(layer = %self.name, at, %error, "a run of the log could not be read whole, and a read of it was not checked");
++                return Ok(Found::NotHere(start + len));
 +            }
++            Err(error) => return Err(error),
++        };
++        let mut segment = held(&segment);
++        if let Some(index) = segment.run_at(u64::from(run.at) * 512)
++            && let Known::Whole(now) = segment.runs[index].known
++            && now == crc
++        {
++            segment.runs[index].known = segment.keep(sums.iter().copied());
 +        }
 +        Ok(Found::Run(run.checked(first, sums)))
 +    }
 +
 +    /// The checksums of the blocks of a run of `len` bytes at `at` whose own
 +    /// is `crc`. Where neither copy is right as a whole, the run is put
-+    /// together from the blocks of both.
++    /// together from the blocks of both: none if that cannot be done.
 +    fn blocks_of(
 +        &self,
 +        at: u64,
 +        len: usize,
 +        crc: u32,
 +        pushed: u64,
-+    ) -> Result<Vec<Option<u32>>, StoreError> {
++    ) -> Result<Option<Vec<u32>>, StoreError> {
 +        let mut here = vec![0; len];
-+        self.store.read_through(at, &mut here, pushed)?;
-+        if data_crc(&here) == crc {
-+            return Ok(of_blocks(&here).map(Some).collect());
++        let read = self.store.read_through(at, &mut here, pushed);
++        if read.is_ok() && data_crc(&here) == crc {
++            return Ok(Some(of_blocks(&here).collect()));
 +        }
 +        let mut pooled = vec![0; len];
-+        if self.store.read_pooled(at, &mut pooled).is_err() {
-+            return Ok(vec![None; len.div_ceil(BLOCK)]);
++        match (self.store.read_pooled(at, &mut pooled), read) {
++            (Ok(()), Ok(())) => {}
++            (Ok(()), Err(_)) => {
++                // What can be read of it, block by block.
++                let blocks = here.chunks_mut(BLOCK).zip(pooled.chunks(BLOCK));
++                for (index, (block, other)) in blocks.enumerate() {
++                    let from = at + (index * BLOCK) as u64;
++                    if self.store.read_through(from, block, pushed).is_err() {
++                        block.copy_from_slice(other);
++                    }
++                }
++            }
++            (Err(_), Err(error)) => return Err(error),
++            (Err(StoreError::NoSegment(_)), Ok(())) => return Ok(None),
++            (Err(error), Ok(())) => return Err(error),
 +        }
 +        Ok(told_apart(here, &pooled, crc))
 +    }
@@ -865,11 +954,12 @@ index 0000000..1702db6
 +                return Walked::NotHere;
 +            }
 +            let descriptor = match self.descriptor(here, end, pushed, &mut window) {
-+                Some(descriptor) => descriptor,
-+                None => {
++                Ok(Some(descriptor)) => descriptor,
++                Ok(None) => {
 +                    // The batches after it can still be checked.
 +                    let after = segment.before.unwrap_or(0);
 +                    let mut next = here + BLOCK_U64;
++                    window.sparse = false;
 +                    loop {
 +                        if next > at {
 +                            return Walked::Damaged;
@@ -877,16 +967,17 @@ index 0000000..1702db6
 +                        if missing == Missing::Leave && !self.store.is_here(next) {
 +                            return Walked::NotHere;
 +                        }
-+                        let found = self.local_descriptor(next, end, pushed, &mut window);
-+                        if found.is_some_and(|found| found.tag == self.tag && found.seq > after) {
-+                            break;
++                        match self.local_descriptor(next, end, pushed, &mut window) {
++                            Ok(Some(found)) if found.tag == self.tag && found.seq > after => break,
++                            Ok(_) => next += BLOCK_U64,
++                            Err(error) => return Walked::Unread(error),
 +                        }
-+                        next += BLOCK_U64;
 +                    }
 +                    segment.holes.push((segment.next, next - first));
 +                    segment.next = next - first;
 +                    continue;
 +                }
++                Err(error) => return Walked::Unread(error),
 +            };
 +            let follows = segment.before.is_none_or(|before| descriptor.seq > before);
 +            if descriptor.tag != self.tag || !follows || here + descriptor.bytes() > end {
@@ -894,25 +985,37 @@ index 0000000..1702db6
 +            }
 +            segment.learn(&descriptor, segment.next + BLOCK_U64);
 +            segment.before = Some(descriptor.seq);
++            window.sparse = descriptor.bytes() > WINDOW;
 +            segment.next += descriptor.bytes();
 +        }
 +        Walked::There
 +    }
 +
 +    /// The descriptor at `at`, which lies before data that is read: one that
-+    /// is not whole here is damaged, and the pool has another copy.
++    /// is not whole here is damaged, and the pool has another copy. None if
++    /// that is not whole either.
 +    fn descriptor(
 +        &self,
 +        at: u64,
 +        end: u64,
 +        pushed: u64,
 +        window: &mut Window,
-+    ) -> Option<Descriptor> {
-+        self.local_descriptor(at, end, pushed, window).or_else(|| {
-+            let mut block = vec![0; BLOCK];
-+            self.store.read_pooled(at, &mut block).ok()?;
-+            Descriptor::decode(&block).ok()
-+        })
++    ) -> Result<Option<Descriptor>, StoreError> {
++        let here = self.local_descriptor(at, end, pushed, window);
++        if let Ok(Some(descriptor)) = here {
++            return Ok(Some(descriptor));
++        }
++        let mut block = vec![0; BLOCK];
++        let pooled = match self.store.read_pooled(at, &mut block) {
++            Ok(()) => Descriptor::decode(&block).ok(),
++            Err(StoreError::NoSegment(_)) => None,
++            Err(error) => return Err(error),
++        };
++        match pooled {
++            Some(descriptor) => Ok(Some(descriptor)),
++            // Only what was read here as well is known to be damaged.
++            None => here,
++        }
 +    }
 +
 +    fn local_descriptor(
@@ -921,38 +1024,34 @@ index 0000000..1702db6
 +        end: u64,
 +        pushed: u64,
 +        window: &mut Window,
-+    ) -> Option<Descriptor> {
++    ) -> Result<Option<Descriptor>, StoreError> {
 +        let have = window.at + window.bytes.len() as u64;
 +        if at < window.at || at + BLOCK_U64 > have {
 +            // No further than the chunk: the next one may not be here.
 +            let chunk_end = (at / self.store.chunk_size() + 1) * self.store.chunk_size();
-+            let len = WINDOW.min(chunk_end.min(end) - at);
++            let most = if window.sparse { BLOCK_U64 } else { WINDOW };
 +            window.at = at;
-+            window.bytes.resize(len as usize, 0);
-+            if self
-+                .store
-+                .read_through(at, &mut window.bytes, pushed)
-+                .is_err()
-+            {
++            window
++                .bytes
++                .resize(most.min(chunk_end.min(end) - at) as usize, 0);
++            let read = self.store.read_through(at, &mut window.bytes, pushed);
++            if read.is_err() {
 +                // The log may end before the window does.
 +                window.bytes.truncate(BLOCK);
-+                if self
-+                    .store
-+                    .read_through(at, &mut window.bytes, pushed)
-+                    .is_err()
-+                {
++                let read = self.store.read_through(at, &mut window.bytes, pushed);
++                if let Err(error) = read {
 +                    window.bytes.clear();
-+                    return None;
++                    return Err(error);
 +                }
 +            }
 +        }
 +        let from = (at - window.at) as usize;
-+        Descriptor::decode(&window.bytes[from..from + BLOCK]).ok()
++        Ok(Descriptor::decode(&window.bytes[from..from + BLOCK]).ok())
 +    }
 +}
 +
 +impl Run {
-+    fn checked(self, first: u64, sums: Vec<Option<u32>>) -> Checked {
++    fn checked(self, first: u64, sums: Vec<u32>) -> Checked {
 +        let start = first + u64::from(self.at) * 512;
 +        Checked {
 +            start,
@@ -962,67 +1061,60 @@ index 0000000..1702db6
 +    }
 +}
 +
-+/// The checksums of the blocks of a run, `crc` all of it, of which `here` is
-+/// one copy, known to be wrong, and `pooled` the other. Blocks that differ are
-+/// tried from either copy until all of them together match. Changing one block
-+/// changes the run's checksum by the same bits whatever the others hold, so
-+/// each block is summed once and not each choice.
-+fn told_apart(mut here: Vec<u8>, pooled: &[u8], crc: u32) -> Vec<Option<u32>> {
++/// The checksums of the blocks of a run, `crc` all of it, of which `here` and
++/// `pooled` are the two copies. Blocks that differ are tried from either copy
++/// until all of them together match. Changing one block changes the run's
++/// checksum by the same bits whatever the others hold, so each block is summed
++/// once and not each choice.
++///
++/// None if no choice matches. Then some block is wrong in both copies, and it
++/// may be one they agree on, so none of the run is known to be right.
++fn told_apart(mut here: Vec<u8>, pooled: &[u8], crc: u32) -> Option<Vec<u32>> {
 +    if data_crc(pooled) == crc {
-+        return of_blocks(pooled).map(Some).collect();
++        return Some(of_blocks(pooled).collect());
 +    }
-+    let blocks = || here.chunks(BLOCK).zip(pooled.chunks(BLOCK)).enumerate();
-+    let unlike: Vec<usize> = blocks()
++    let unlike: Vec<usize> = here
++        .chunks(BLOCK)
++        .zip(pooled.chunks(BLOCK))
++        .enumerate()
 +        .filter(|(_, (one, other))| one != other)
 +        .map(|(index, _)| index)
 +        .collect();
-+    if unlike.is_empty() {
-+        // Both copies are wrong in the same place, and nothing says where.
-+        return vec![None; here.len().div_ceil(BLOCK)];
++    if unlike.len() > MOST_UNLIKE {
++        return None;
 +    }
-+    let range = |index: usize, len: usize| index * BLOCK..((index + 1) * BLOCK).min(len);
 +    let len = here.len();
-+    if unlike.len() <= MOST_UNLIKE {
-+        let now = data_crc(&here);
-+        let mut changes = Vec::with_capacity(unlike.len());
-+        for index in &unlike {
-+            let range = range(*index, len);
-+            let mine = here[range.clone()].to_vec();
-+            here[range.clone()].copy_from_slice(&pooled[range.clone()]);
-+            changes.push(data_crc(&here) ^ now);
-+            here[range].copy_from_slice(&mine);
-+        }
-+        let picked = (1..1u32 << unlike.len()).find(|pick| {
-+            let picked = changes.iter().enumerate();
-+            picked
-+                .filter(|(bit, _)| pick & (1 << bit) != 0)
-+                .fold(now, |sum, (_, change)| sum ^ change)
-+                == crc
-+        });
-+        if let Some(pick) = picked {
-+            for (bit, index) in unlike.iter().enumerate() {
-+                if pick & (1 << bit) != 0 {
-+                    let range = range(*index, len);
-+                    here[range.clone()].copy_from_slice(&pooled[range]);
-+                }
-+            }
-+            return of_blocks(&here).map(Some).collect();
++    let range = |index: usize| index * BLOCK..((index + 1) * BLOCK).min(len);
++    let now = data_crc(&here);
++    let mut changes = Vec::with_capacity(unlike.len());
++    for index in &unlike {
++        let range = range(*index);
++        let mine = here[range.clone()].to_vec();
++        here[range.clone()].copy_from_slice(&pooled[range.clone()]);
++        changes.push(data_crc(&here) ^ now);
++        here[range].copy_from_slice(&mine);
++    }
++    let chosen = |pick: u32, bit: usize| pick & (1 << bit) != 0;
++    let pick = (0..1u32 << unlike.len()).find(|pick| {
++        let chosen = changes
++            .iter()
++            .enumerate()
++            .filter(|(bit, _)| chosen(*pick, *bit));
++        chosen.fold(now, |sum, (_, change)| sum ^ change) == crc
++    })?;
++    for (bit, index) in unlike.iter().enumerate() {
++        if chosen(pick, bit) {
++            here[range(*index)].copy_from_slice(&pooled[range(*index)]);
 +        }
 +    }
-+    // At least one block is wrong in both, and differently. What is the same
-+    // in both is right.
-+    let mut sums: Vec<Option<u32>> = of_blocks(&here).map(Some).collect();
-+    for index in unlike {
-+        sums[index] = None;
-+    }
-+    sums
++    Some(of_blocks(&here).collect())
 +}
 +
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
 +
-+    fn run(blocks: usize) -> (Vec<u8>, u32, Vec<Option<u32>>) {
++    fn run(blocks: usize) -> (Vec<u8>, u32, Vec<u32>) {
 +        let mut state = 7u64;
 +        let data: Vec<u8> = (0..blocks * BLOCK - 1024)
 +            .map(|_| {
@@ -1032,7 +1124,7 @@ index 0000000..1702db6
 +                (state >> 56) as u8
 +            })
 +            .collect();
-+        let sums = of_blocks(&data).map(Some).collect();
++        let sums = of_blocks(&data).collect();
 +        let crc = data_crc(&data);
 +        (data, crc, sums)
 +    }
@@ -1047,24 +1139,27 @@ index 0000000..1702db6
 +        for block in [1, 18, 25] {
 +            pooled[block * BLOCK + 700] ^= 64;
 +        }
-+        assert_eq!(told_apart(here, &pooled, crc), right);
++        assert_eq!(told_apart(here, &pooled, crc), Some(right));
 +    }
 +
 +    #[test]
-+    fn a_block_wrong_in_both_copies_is_the_only_one_refused() {
-+        let (data, crc, mut right) = run(12);
++    fn a_run_with_a_block_wrong_in_both_copies_is_refused() {
++        let (data, crc, _) = run(12);
 +        let (mut here, mut pooled) = (data.clone(), data);
 +        here[5 * BLOCK] ^= 1;
 +        pooled[5 * BLOCK + 1] ^= 1;
-+        right[5] = None;
-+        assert_eq!(told_apart(here, &pooled, crc), right);
++        assert_eq!(told_apart(here, &pooled, crc), None);
 +    }
 +
++    /// The copies agree on a block that is wrong, and differ in another.
 +    #[test]
-+    fn a_run_wrong_alike_in_both_copies_is_refused_whole() {
++    fn a_block_wrong_alike_in_both_copies_is_not_taken_for_right() {
 +        let (mut data, crc, _) = run(3);
 +        data[5000] ^= 2;
-+        assert_eq!(told_apart(data.clone(), &data, crc), vec![None; 3]);
++        assert_eq!(told_apart(data.clone(), &data, crc), None);
++        let mut here = data.clone();
++        here[9000] ^= 2;
++        assert_eq!(told_apart(here, &data, crc), None);
 +    }
 +
 +    #[test]

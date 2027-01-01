@@ -1,0 +1,343 @@
+--- a/worker/storage/src/engine/layer.rs
++++ b/worker/storage/src/engine/layer.rs
+@@ -15,6 +15,7 @@
+ use super::place::{PoolPlace, Stream, flush_all};
+ use super::shared::Shared;
+ use super::store::{LayerStore, StoreError};
++use super::sums::Sums;
+ 
+ /// How long the log a follower has not read is kept after it last said how
+ /// far it read: a move tells it every round, so a move called off or ended
+@@ -68,6 +69,7 @@
+     pub tag: u64,
+     pub store: Arc<LayerStore>,
+     map: RwLock<ExtentMap>,
++    pub(super) sums: Sums,
+     log: Mutex<Log>,
+     /// The log's tail with no place, as the last append or look left it: for
+     /// a look that finds the log held (see `Layer::unplaced_tail_seen`).
+@@ -798,6 +800,7 @@
+             name,
+             store,
+             map: RwLock::new(map),
++            sums: Sums::default(),
+             log: Mutex::new(log),
+             tail_seen: std::sync::atomic::AtomicU64::new(0),
+             changed: Condvar::new(),
+@@ -2482,6 +2485,13 @@
+         }
+         let at = log.end;
+         self.store.write_local(at, &batch)?;
++        let mut offset = at + BLOCK_U64;
++        for (write, entry) in writes.iter().zip(&descriptor.entries) {
++            if let (Write::Data { data, .. }, EntryKind::Data { crc }) = (write, &entry.kind) {
++                self.sums.wrote(offset, data, *crc);
++                offset += data.len() as u64;
++            }
++        }
+         {
+             let mut map = self
+                 .map
+@@ -4838,6 +4848,8 @@
+                     &mut data[offset..],
+                     layer.pushed_where_failed(),
+                 )?;
++                // Or the copy would get a checksum that says it is right.
++                layer.checked(place + done * 512, &mut data[offset..])?;
+             }
+             moving.push(Moving {
+                 sector: run.sector + done,
+@@ -4956,6 +4968,8 @@
+         match layer.store.give_back(ordinal) {
+             Ok(place) => {
+                 layer.given_back().insert(ordinal);
++                let from = u64::from(ordinal) * shared.segment;
++                layer.sums.forget(from, from + shared.segment);
+                 given.push(ordinal);
+                 segments.extend(place.map(|place| ((place.name, place.at), ordinal)));
+             }
+@@ -5032,6 +5046,8 @@
+         match layer.store.give_back(ordinal) {
+             Ok(place) => {
+                 layer.given_back().insert(ordinal);
++                let from = u64::from(ordinal) * shared.segment;
++                layer.sums.forget(from, from + shared.segment);
+                 segments.extend(place.map(|place| ((place.name, place.at), ordinal)));
+             }
+             Err(error) => {
+--- a/worker/storage/src/engine/disk.rs
++++ b/worker/storage/src/engine/disk.rs
+@@ -377,6 +377,7 @@
+                             &mut |_, _| {},
+                         )?,
+                     }
++                    layer.checked(place, &mut into[offset..offset + len])?;
+                 }
+                 Step::Zero { offset, len } => into[offset..offset + len].fill(0),
+             }
+--- a/worker/storage/src/engine/mod.rs
++++ b/worker/storage/src/engine/mod.rs
+@@ -19,6 +19,7 @@
+ mod shared;
+ mod state;
+ mod store;
++mod sums;
+ mod usage;
+ 
+ use std::collections::HashMap;
+--- a/worker/storage/src/engine/store.rs
++++ b/worker/storage/src/engine/store.rs
+@@ -119,6 +119,8 @@
+     NoSegment(u64),
+     #[error("the store of fetched chunks has stopped")]
+     Stopped,
++    #[error("the layer's bytes at {0} do not match their checksum, here or in the pool")]
++    Damaged(u64),
+ }
+ 
+ fn io(what: impl Into<String>) -> impl FnOnce(io::Error) -> StoreError {
+@@ -1205,6 +1207,11 @@
+         }
+     }
+ 
++    /// Whether the log's bytes at `at` are in this worker's copy.
++    pub(super) fn is_here(&self, at: u64) -> bool {
++        at >= self.local_from() || self.has(at / self.chunk)
++    }
++
+     fn has(&self, chunk: u64) -> bool {
+         let have = self.have.read().unwrap_or_else(PoisonError::into_inner);
+         have.get((chunk / 64) as usize)
+@@ -2099,7 +2106,7 @@
+     }
+ 
+     /// Reads `into` from the pool's place of the log at `at`, kept nowhere.
+-    fn read_pooled(&self, at: u64, into: &mut [u8]) -> Result<(), StoreError> {
++    pub(super) fn read_pooled(&self, at: u64, into: &mut [u8]) -> Result<(), StoreError> {
+         let place = self
+             .place(self.ordinal(at))
+             .ok_or(StoreError::NoSegment(at))?;
+--- /dev/null
++++ b/worker/storage/src/engine/sums.rs
+@@ -0,0 +1,221 @@
++//! Checks what is read of a layer's log against the checksums its batches
++//! were written with.
++//!
++//! A batch's descriptor keeps one checksum for each run of data. The first
++//! read of a run reads all of it, checks it, and keeps a checksum for each of
++//! its blocks, so that a later read checks only the blocks it takes. A block
++//! that does not match is read from the pool, and if that copy matches, this
++//! worker's copy is written again from it. If neither matches, the read fails.
++
++use std::collections::{BTreeMap, BTreeSet};
++use std::sync::{Arc, Mutex, PoisonError, RwLock};
++
++use super::format::{BLOCK, BLOCK_U64, Descriptor, EntryKind, data_crc};
++use super::layer::Layer;
++use super::store::StoreError;
++
++#[derive(Clone)]
++enum Sum {
++    /// Of the whole run, as its descriptor says it.
++    Run(u32),
++    /// Of each block, once the run was read whole and matched.
++    Blocks(Arc<[u32]>),
++}
++
++#[derive(Clone)]
++struct Run {
++    len: u64,
++    sum: Sum,
++}
++
++#[derive(Default)]
++pub struct Sums {
++    /// By where the run's data starts in the log.
++    runs: RwLock<BTreeMap<u64, Run>>,
++    /// The segments whose descriptors were read.
++    walked: Mutex<BTreeSet<u32>>,
++}
++
++fn of_blocks(data: &[u8]) -> Arc<[u32]> {
++    data.chunks(BLOCK).map(data_crc).collect()
++}
++
++impl Sums {
++    /// Data now written at `at`, with the checksum of all of it: told before
++    /// the map sends a read there.
++    pub fn wrote(&self, at: u64, data: &[u8], crc: u32) {
++        let blocks = match data.len() <= BLOCK {
++            true => Arc::from([crc]),
++            false => of_blocks(data),
++        };
++        let len = data.len() as u64;
++        let mut runs = self.runs.write().unwrap_or_else(PoisonError::into_inner);
++        let stale: Vec<u64> = runs.range(at..at + len).map(|(at, _)| *at).collect();
++        for at in stale {
++            runs.remove(&at);
++        }
++        let sum = Sum::Blocks(blocks);
++        runs.insert(at, Run { len, sum });
++    }
++
++    /// The log's bytes from `from` to `to` are given back.
++    pub fn forget(&self, from: u64, to: u64) {
++        let mut runs = self.runs.write().unwrap_or_else(PoisonError::into_inner);
++        let gone: Vec<u64> = runs.range(from..to).map(|(at, _)| *at).collect();
++        for at in gone {
++            runs.remove(&at);
++        }
++    }
++
++    fn at(&self, at: u64) -> Option<(u64, Run)> {
++        let runs = self.runs.read().unwrap_or_else(PoisonError::into_inner);
++        let (start, run) = runs.range(..=at).next_back()?;
++        (at < start + run.len).then(|| (*start, run.clone()))
++    }
++}
++
++impl Layer {
++    /// Checks `data`, just read from `place` of the log, and puts right what
++    /// of it this worker's copy has wrong and the pool has right.
++    pub fn checked(&self, place: u64, data: &mut [u8]) -> Result<(), StoreError> {
++        let end = place + data.len() as u64;
++        let mut at = place;
++        while at < end {
++            let Some((start, len, sums)) = self.run_at(at)? else {
++                tracing::warn!(layer = %self.name, at, "a read of the log has no checksum to be checked against");
++                return Ok(());
++            };
++            let run_end = start + len;
++            let mut block = start + (at - start) / BLOCK_U64 * BLOCK_U64;
++            while block < end.min(run_end) {
++                let block_end = (block + BLOCK_U64).min(run_end);
++                let sum = sums[((block - start) / BLOCK_U64) as usize];
++                let (from, to) = (block.max(place), block_end.min(end));
++                let asked = (from - place) as usize..(to - place) as usize;
++                // A read of part of a block is checked by reading all of it.
++                let whole = (from, to) == (block, block_end);
++                if !whole || data_crc(&data[asked.clone()]) != sum {
++                    let right = self.right(block, (block_end - block) as usize, sum)?;
++                    data[asked]
++                        .copy_from_slice(&right[(from - block) as usize..(to - block) as usize]);
++                }
++                block = block_end;
++            }
++            at = run_end;
++        }
++        Ok(())
++    }
++
++    /// The bytes at `at` that match `sum`: this worker's, or else the pool's,
++    /// which are then written over this worker's.
++    fn right(&self, at: u64, len: usize, sum: u32) -> Result<Vec<u8>, StoreError> {
++        let mut data = vec![0; len];
++        let pushed = self.pushed_where_failed();
++        self.store
++            .read_through(at, &mut data, pushed)?;
++        if data_crc(&data) == sum {
++            return Ok(data);
++        }
++        let pooled = self.store.read_pooled(at, &mut data);
++        if pooled.is_err() || data_crc(&data) != sum {
++            tracing::error!(layer = %self.name, at, len, "data of the log does not match its checksum, here or in the pool: the read fails");
++            return Err(StoreError::Damaged(at));
++        }
++        if self.store.is_here(at) {
++            self.store.write_local(at, &data)?;
++            tracing::warn!(layer = %self.name, at, len, "data of this worker's copy did not match its checksum and was written again from the pool");
++        }
++        Ok(data)
++    }
++
++    /// The run of data that holds `at`, and the checksum of each of its blocks.
++    fn run_at(&self, at: u64) -> Result<Option<(u64, u64, Arc<[u32]>)>, StoreError> {
++        let found = match self.sums.at(at) {
++            Some(found) => Some(found),
++            None => {
++                self.walk(self.store.ordinal(at));
++                self.sums.at(at)
++            }
++        };
++        let Some((start, run)) = found else {
++            return Ok(None);
++        };
++        let crc = match run.sum {
++            Sum::Blocks(blocks) => return Ok(Some((start, run.len, blocks))),
++            Sum::Run(crc) => crc,
++        };
++        let blocks = of_blocks(&self.right(start, run.len as usize, crc)?);
++        let sum = Sum::Blocks(Arc::clone(&blocks));
++        let mut runs = self
++            .sums
++            .runs
++            .write()
++            .unwrap_or_else(PoisonError::into_inner);
++        if let Some(kept) = runs.get_mut(&start)
++            && kept.len == run.len
++        {
++            kept.sum = sum;
++        }
++        Ok(Some((start, run.len, blocks)))
++    }
++
++    /// Reads the descriptors of a segment of the log, for the checksums of
++    /// what was written before this storage server opened the layer.
++    fn walk(&self, ordinal: u32) {
++        let mut walked = self
++            .sums
++            .walked
++            .lock()
++            .unwrap_or_else(PoisonError::into_inner);
++        if !walked.insert(ordinal) {
++            return;
++        }
++        let segment = self.store.segment_size();
++        let end = (u64::from(ordinal) + 1) * segment;
++        let mut at = u64::from(ordinal) * segment + BLOCK_U64;
++        let mut before = None;
++        while at + BLOCK_U64 <= end {
++            let Some(descriptor) = self.descriptor(at) else {
++                break;
++            };
++            if before.is_some_and(|before| descriptor.seq != before + 1)
++                || at + descriptor.bytes() > end
++            {
++                break;
++            }
++            let mut runs = self
++                .sums
++                .runs
++                .write()
++                .unwrap_or_else(PoisonError::into_inner);
++            let mut data = at + BLOCK_U64;
++            for entry in &descriptor.entries {
++                if let EntryKind::Data { crc } = entry.kind {
++                    let len = u64::from(entry.sectors) * 512;
++                    let sum = Sum::Run(crc);
++                    runs.entry(data).or_insert(Run { len, sum });
++                    data += len;
++                }
++            }
++            drop(runs);
++            before = Some(descriptor.seq);
++            at += descriptor.bytes();
++        }
++    }
++
++    fn descriptor(&self, at: u64) -> Option<Descriptor> {
++        let mut block = vec![0; BLOCK];
++        let good = |block: &[u8]| {
++            Descriptor::decode(block)
++                .ok()
++                .filter(|descriptor| descriptor.tag == self.tag)
++        };
++        let here = self
++            .store
++            .read_through(at, &mut block, self.pushed_where_failed());
++        here.ok().and_then(|()| good(&block)).or_else(|| {
++            self.store.read_pooled(at, &mut block).ok()?;
++            good(&block)
++        })
++    }
++}

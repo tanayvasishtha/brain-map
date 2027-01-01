@@ -8,9 +8,25 @@ defaults:
   run:
     shell: bash
 jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        which: [plain, checked]
+    name: virtax's own tests (${{ matrix.which }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
+      - run: git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
+      - if: matrix.which == 'checked'
+        run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
+      - name: Test
+        run: cd virtax && cargo test --release -p virtax-storage --no-fail-fast 2>&1 | tail -n 400
   disk:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache/restore@v4
@@ -21,13 +37,28 @@ jobs:
             build/guest-bank
             build/guest-bank-checked
             build/freedoom1.wad
-          key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
+          key: build-${{ hashFiles('patch/apply.py', 'patch/brainmap.rs') }}
+          restore-keys: build-
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
+      - name: Build
+        run: |
+          git clone -q --depth 1 -b v0.1.29 https://github.com/boxd-sh/virtax && python3 patch/apply.py virtax
+          patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
+          cd virtax && cargo build --release -p virtax-worker
       - run: infra/up.sh build/virtax-vmm
       - name: Damage a disk
-        run: source .virtax/env && sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" python3 runner/disk.py
+        run: |
+          source .virtax/env
+          pid=$(pgrep -f 'virtax-worker storage' | head -1); export STORAGE_UNIT=$(ps -o unit= -p $pid | xargs)
+          try() { sudo env PATH="$PATH" VIRTAX_API="$VIRTAX_API" VIRTAX_API_KEY="$VIRTAX_API_KEY" STORAGE_UNIT="$STORAGE_UNIT" python3 runner/disk.py; }
+          echo "== virtax 0.1.29, $STORAGE_UNIT"; try
+          worker=$(sudo readlink -f /proc/$(pgrep -f 'virtax-worker storage' | head -1)/exe)
+          sudo systemctl cat "$STORAGE_UNIT" | grep ExecStart
+          sudo cp virtax/target/release/virtax-worker /usr/local/bin/virtax-storage-checked
+          sudo mkdir -p /run/systemd/system/$STORAGE_UNIT.d
+          sudo systemctl cat "$STORAGE_UNIT" | grep '^ExecStart=' | tail -1 | sed "s#^ExecStart=[^ ]*#ExecStart=\nExecStart=/usr/local/bin/virtax-storage-checked#; 1i [Service]" | sudo tee /run/systemd/system/$STORAGE_UNIT.d/checked.conf
+          sudo systemctl daemon-reload && sudo systemctl restart "$STORAGE_UNIT" && sleep 15
+          echo "== with the change"; try
       - name: What the storage server said
         if: always()
-        run: |
-          source .virtax/env; vx machine create --help | grep -iE -A4 'disk|block|plug' | tail -40
-          sudo find /var/lib/virtax/storage -maxdepth 4 | head -60; ps -eo pid,args | grep -i virtax | head -20
-          sudo journalctl -u 'virtax*' --no-pager | grep -iE 'WARN|ERROR|checksum|torn|corrupt' | tail -n 60 || true
+        run: sudo journalctl -u 'virtax*' --no-pager | grep -E 'checksum|ERROR' | awk '{k=$0; sub(/.*Z +/,"",k); print substr(k,1,300)}' | tail -n 25

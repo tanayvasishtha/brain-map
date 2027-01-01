@@ -21,6 +21,7 @@ HIT = 500
 STORE = Path("/var/lib/virtax/storage")
 POOL = Path("/var/lib/virtax/pool.img")
 MARK = b"BRAINMAP"
+UNIT = os.environ["STORAGE_UNIT"]
 
 
 def block(number: int) -> bytes:
@@ -97,28 +98,51 @@ def main() -> None:
     say("in the pool", len(pooled))
 
     chance = random.Random(1)
-    hit = set(chance.sample(range(BLOCKS), HIT))
-    for path, where in found.items():
-        for number in hit & where.keys():
-            for at in where[number]:
-                flip(path, at, chance)
-    say("the worker's copy is damaged", read(machine, hit))
-    say("whole in the pool", len(places(POOL)))
+    numbers = chance.sample(range(BLOCKS), BLOCKS)
+    first, second, both = set(numbers[:HIT]), set(numbers[HIT : 2 * HIT]), set(numbers[2 * HIT : 2 * HIT + 100])
+
+    def damage(where: dict[Path, dict[int, list[int]]], hit: set[int]) -> None:
+        for path, blocks in where.items():
+            for number in hit & blocks.keys():
+                for at in blocks[number]:
+                    flip(path, at, chance)
+
+    def whole() -> dict[str, int]:
+        return {"worker": len(set().union(*(places(path) for path in found))), "pool": len(places(POOL))}
+
+    damage(found, first)
+    say("whole after damage to the worker's copy", whole())
+    say("read", read(machine, first))
+    say("whole after the read", whole())
 
     point = cluster.vx_json("machine", "capture", machine, "--name", "trial")["id"]
     cluster.vx("point", "wait", point)
     disks = {disk["name"]: disk["disk"] for disk in cluster.vx_json("point", "get", point)["disks"]}
-    say("disks of the point", disks)
     own = {name: cluster.vx_json("disk", "copy", disk, "--name", f"again-{name}")["id"] for name, disk in disks.items()}
     for disk in own.values():
         cluster.vx("disk", "wait", disk)
-    more = [word for name, disk in own.items() if name != "boot" for word in ("--block", f"{name}={disk}:/data")]
-    try:
-        other = cluster.vx_json("machine", "create", own["boot"], "--point", point, "--name", "again", *more)["id"]
-        time.sleep(5)
-        say("a new machine from the point", read(other, hit))
-    except cluster.VxError as error:
-        say("a new machine from the point", str(error))
+    other = cluster.vx_json("machine", "create", own["boot"], "--point", point, "--name", "again", "--block", f"data={own['data']}:/data")["id"]
+    time.sleep(5)
+    say("read by a new machine from the point", read(other, first))
 
+    subprocess.run(["systemctl", "restart", UNIT], check=True)
+    time.sleep(15)
+    damage(found, second)
+    say("read after a restart and more damage", read(machine, first | second))
+    say("whole after the read", whole())
+
+    damage(found, both)
+    damage({POOL: pooled}, both)
+    say("read with both copies damaged", read(machine, both))
+
+    cluster.inside(machine, "dd if=/dev/urandom of=/data/speed bs=1M count=256 && sync")
+    for what, command in {"256 MiB in order": "dd if=/data/speed of=/dev/null bs=1M", "one block at a time": "i=0; while [ $i -lt 2000 ]; do dd if=/data/speed of=/dev/null bs=4k count=1 skip=$((i * 31 % 65536)) 2>/dev/null; i=$((i+1)); done"}.items():
+        took = []
+        for _ in range(7):
+            cluster.inside(machine, "echo 3 > /proc/sys/vm/drop_caches")
+            began = time.monotonic()
+            cluster.inside(machine, command)
+            took.append(round(time.monotonic() - began, 3))
+        say(f"seconds to read {what}", sorted(took))
 
 main()

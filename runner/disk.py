@@ -1,7 +1,9 @@
 """What virtax says when a bit of a disk goes bad under it. Needs root: sudo -E python3 runner/disk.py
 
 Writes known blocks to a disk from inside a machine, changes one bit in some of them in the
-storage server's own files, and compares what the machine then reads.
+storage server's own files, and compares what the machine then reads. Needs TRIAL, a number of its own for each run on one
+cluster, and STORAGE_UNIT, the systemd unit of the storage server. OUT is a file for what became
+of every block: r right, w wrong, e refused with an error.
 """
 from __future__ import annotations
 
@@ -72,11 +74,18 @@ def read(machine: str, hit: set[int]) -> dict[str, int]:
         capture_output=True, timeout=200, check=False)
     told = done.stderr.decode(errors="replace").count("error")
     seen: collections.Counter[str] = collections.Counter()
+    became = ""
     for number in range(BLOCKS):
         got = done.stdout[number * BLOCK : (number + 1) * BLOCK]
-        side = "hit" if number in hit else "not hit"
-        seen[f"{side}: " + ("right" if got == block(number) else "zeros" if not any(got) else "wrong")] += 1
+        # dd puts zeros where a read failed, and the blocks themselves are never zeros.
+        now = "right" if got == block(number) else "wrong" if any(got) else "error"
+        became += now[0]
+        seen[("damaged" if number in hit else "not damaged") + ": " + now] += 1
+    reads.append(became)
     return {**seen, "errors told": told, "bytes": len(done.stdout)}
+
+
+reads: list[str] = []
 
 
 def say(what: str, value: object) -> None:
@@ -134,7 +143,7 @@ def main() -> None:
 
     damage(found, both)
     damage({POOL: pooled}, both)
-    say("read with both copies damaged", read(machine, both))
+    say("read with both copies damaged", read(machine, first | second | both))
 
     cluster.inside(machine, "dd if=/dev/urandom of=/data/speed bs=1M count=256 && sync")
     for what, command in {"256 MiB in order": "dd if=/data/speed of=/dev/null bs=1M", "one block at a time": "i=0; while [ $i -lt 2000 ]; do dd if=/data/speed of=/dev/null bs=4k count=1 skip=$((i * 31 % 65536)) 2>/dev/null; i=$((i+1)); done"}.items():
@@ -145,5 +154,10 @@ def main() -> None:
             cluster.inside(machine, command)
             took.append(round(time.monotonic() - began, 3))
         say(f"seconds to read {what}", sorted(took))
+    if out := os.environ.get("OUT"):
+        names = ["before", "damaged", "copied", "restarted", "both"]
+        hits = {"first": sorted(first), "second": sorted(second), "both": sorted(both)}
+        Path(out).write_text(json.dumps({"hits": hits, "reads": dict(zip(names, reads, strict=True))}))
+
 
 main()

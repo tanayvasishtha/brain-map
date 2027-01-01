@@ -152,10 +152,10 @@ index 2cd1848..18ac6e0 100644
  pub use room::RoomKept;
 diff --git a/worker/storage/src/engine/patrol.rs b/worker/storage/src/engine/patrol.rs
 new file mode 100644
-index 0000000..dfa94b0
+index 0000000..7d8a30a
 --- /dev/null
 +++ b/worker/storage/src/engine/patrol.rs
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,320 @@
 +//! Reads the pool's copy of the live layers before it is needed.
 +//!
 +//! A live layer's log is read from this worker's copy, so damage in the
@@ -224,7 +224,8 @@ index 0000000..dfa94b0
 +    fn has(&self, at: u64, right: &[u8]) -> bool {
 +        let from = (at - self.at) as usize;
 +        let to = from + right.len();
-+        self.bytes[from..to] == *right && !self.unread[from / BLOCK..to.div_ceil(BLOCK)].contains(&true)
++        self.bytes[from..to] == *right
++            && !self.unread[from / BLOCK..to.div_ceil(BLOCK)].contains(&true)
 +    }
 +}
 +
@@ -315,7 +316,9 @@ index 0000000..dfa94b0
 +    fn pooled(&self, place: u64, end: u64, pushed: u64) -> Result<Pooled, StoreError> {
 +        let segment = self.store.segment_size();
 +        let from = (place / segment * segment).max(place.saturating_sub(BLOCK_U64));
-+        let to = (end + BLOCK_U64).min(pushed).min((place / segment + 1) * segment);
++        let to = (end + BLOCK_U64)
++            .min(pushed)
++            .min((place / segment + 1) * segment);
 +        let mut bytes = vec![0; (to - from) as usize];
 +        let mut unread = vec![false; bytes.len().div_ceil(BLOCK)];
 +        if let Err(error) = self.store.read_pooled(from, &mut bytes) {
@@ -509,10 +512,10 @@ index 15d4811..90921cb 100644
              .ok_or(StoreError::NoSegment(at))?;
 diff --git a/worker/storage/src/engine/sums.rs b/worker/storage/src/engine/sums.rs
 new file mode 100644
-index 0000000..3062f40
+index 0000000..ef6a02a
 --- /dev/null
 +++ b/worker/storage/src/engine/sums.rs
-@@ -0,0 +1,662 @@
+@@ -0,0 +1,660 @@
 +//! Checks what is read of a layer's log against the checksums its batches
 +//! were written with.
 +//!
@@ -711,9 +714,7 @@ index 0000000..3062f40
 +        match run.known {
 +            Known::Whole(crc) if blocks == 1 => Ok(vec![crc]),
 +            Known::Whole(crc) => Err(crc),
-+            Known::Blocks(first) => {
-+                Ok(self.blocks[first as usize..][..blocks].to_vec())
-+            }
++            Known::Blocks(first) => Ok(self.blocks[first as usize..][..blocks].to_vec()),
 +        }
 +    }
 +
@@ -1206,10 +1207,10 @@ index 90353ea..0ff1eb0 100644
  
 diff --git a/worker/storage/tests/engine/damaged.rs b/worker/storage/tests/engine/damaged.rs
 new file mode 100644
-index 0000000..b220b66
+index 0000000..42e2ffb
 --- /dev/null
 +++ b/worker/storage/tests/engine/damaged.rs
-@@ -0,0 +1,290 @@
+@@ -0,0 +1,292 @@
 +//! Data of a log that was damaged on a worker's disk, or in the pool.
 +
 +use super::*;
@@ -1436,6 +1437,8 @@ index 0000000..b220b66
 +        self.pool.read(at, into)
 +    }
 +}
++
++through!(Away);
 +
 +/// A read that failed says nothing about the data: none of it is held to be
 +/// damaged once the pool is back.

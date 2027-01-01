@@ -22,28 +22,10 @@ jobs:
       - if: matrix.which != 'plain'
         run: patch -p1 -d virtax < patch/virtax-check-disk-reads.patch
       - run: |
-          cd virtax
-          W=${{ matrix.which }} python3 - <<'PY'
-          import os, pathlib, re
-          w = os.environ["W"]
-          def change(path, a, b):
-              p = pathlib.Path("worker/storage/" + path); t = p.read_text(); assert t.count(a) == 1, (a, t.count(a)); p.write_text(t.replace(a, b))
-          if w in ("no-patrol", "none"): change("src/engine/patrol.rs", '.spawn("virtax-patrol".to_owned(), move || keep_patrol(&weak));', '.spawn("virtax-patrol".to_owned(), move || if false { keep_patrol(&weak) });')
-          if w in ("no-wrote", "none"): change("src/engine/layer.rs", "self.sums.wrote(ordinal, within, data, *crc);", "if false { self.sums.wrote(ordinal, within, data, *crc); }")
-          if w in ("no-clean-check", "none"): change("src/engine/layer.rs", "layer.checked(place + done * 512, &mut data[offset..], Missing::Read)?;", "if false { layer.checked(place + done * 512, &mut data[offset..], Missing::Read)?; }")
-          change("tests/engine.rs", 'assert!(local_files(&place, "worker-0", "v-0") <= held(&place.record, "v-0"));', """for turn in 0..40 {
-                  let mut here: Vec<u32> = std::fs::read_dir(place.dir.path().join("worker-0/layers/v-0")).expect("dir").filter_map(|e| e.ok()?.file_name().to_str()?.parse().ok()).collect();
-                  here.sort();
-                  let found = stats(&engine, "v-0");
-                  let pool = held(&place.record, "v-0");
-                  println!("SEEN {turn} local {} pool {pool} here {here:?} live {:?} given {:?}", here.len(), found.live.keys().collect::<Vec<_>>(), found.given_back);
-                  if here.len() <= pool { break; }
-                  thread::sleep(Duration::from_millis(250));
-              }""")
-          PY
-          cargo test --release -p virtax-storage --test engine --no-run
-          name=a_region_written_over_and_over_keeps_the_log_near_what_its_map_reaches
-          for i in $(seq 12); do
-            timeout 120 cargo test --release -p virtax-storage --test engine -- --exact $name --test-threads 1 --nocapture > ../one.txt 2>&1 || echo "FAILED $i"
-            echo "RUN $i looks $(grep -ac SEEN ../one.txt)"; grep -a SEEN ../one.txt | sed -n '1p;2p;$p' | cut -c1-900
-          done
+          cd virtax; cargo test --release -p virtax-storage --test engine --no-run
+          bin=$(ls -t target/release/deps/engine-* | grep -v '\.d$' | head -1); cd worker/storage
+          name=follow::a_place_kept_for_a_put_and_found_again_as_another_segment_of_the_same_layer_is_another_life
+          # 8 at once on 4 processors, as the whole suite would load them.
+          one() { timeout 200 $1 --exact $2 > one-$3.txt 2>&1 && echo ok || { echo FAILED; grep -a -A2 'left:' one-$3.txt | head -2; }; }
+          export -f one; seq 120 | xargs -P 8 -I{} bash -c "one ../../$bin $name {}" > all.txt
+          echo "RESULT failed $(grep -c FAILED all.txt) of $(grep -cE '^(ok|FAILED)$' all.txt)"; sort all.txt | uniq -c

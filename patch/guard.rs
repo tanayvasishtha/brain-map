@@ -24,6 +24,7 @@
 //! first, as frame numbers.
 
 use std::fs;
+use std::os::fd::AsRawFd;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -32,10 +33,10 @@ use std::time::{Duration, Instant};
 use anyhow::Context;
 use kvm_bindings::{KVM_CAP_MANUAL_DIRTY_LOG_PROTECT2, kvm_enable_cap};
 use kvm_ioctls::VmFd;
-use std::os::fd::AsRawFd;
+use vm_memory::{GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion};
+
 pub use super::guard_rings::Ring;
 use super::guard_rings::Rings;
-use vm_memory::{GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion};
 
 const ROOT: &str = "/run/brainmap";
 const PAGE: usize = 4096;
@@ -46,6 +47,8 @@ const CLEAR_DIRTY_LOG: libc::c_ulong = 3 << 30 | 24 << 16 | 0xAE << 8 | 0xc0;
 const QUIET: Duration = Duration::from_millis(500);
 /// The pages that are not hot are gone over in this many parts, one a pass.
 const PARTS: usize = 16;
+/// How many pages are gone over between two looks at the devices' queues.
+const STRETCH: usize = 32;
 
 type Copy = Box<[u64; WORDS]>;
 

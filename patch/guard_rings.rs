@@ -10,7 +10,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::ops::Range;
 
-use vm_memory::{ByteValued, Bytes, GuestAddress, GuestMemoryMmap};
+use vm_memory::{ByteValued, Bytes, GuestAddress, GuestMemoryBackend, GuestMemoryMmap};
 
 const NEXT: u16 = 1;
 pub const WRITABLE: u16 = 2;
@@ -31,8 +31,8 @@ struct Followed {
     ended: u16,
     /// What each chain that is not ended lets the device write, by its head.
     open: HashMap<u16, Vec<Range<u64>>>,
-    /// What any descriptor named when this queue was taken up. Requests end in any order,
-    /// so which of them were still open then cannot be told.
+    /// What any descriptor named when this queue was taken up, if a request was open then.
+    /// Requests end in any order, so which of them it was cannot be told.
     first: Vec<Range<u64>>,
 }
 
@@ -67,7 +67,10 @@ impl Rings {
             .map(|ring| {
                 let ended = self.get(ring.used + 2).unwrap_or(0);
                 // All that is published and not ended is found at the next look.
-                let first = (0..ring.size).flat_map(|head| self.chain(*ring, head).unwrap_or_default()).collect();
+                // With nothing open, the descriptors are left from requests that ended, and may point at anything.
+                let open = self.get(ring.avail + 2).unwrap_or(ended) != ended;
+                let heads = if open { 0..ring.size } else { 0..0 };
+                let first = heads.flat_map(|head| self.chain(*ring, head).unwrap_or_default()).collect();
                 Followed { ring: *ring, published: ended, ended, open: HashMap::new(), first }
             })
             .collect();
@@ -109,7 +112,9 @@ impl Rings {
         let (from, done) = (queue.published, queue.ended);
         (queue.published, queue.ended) = (published, ended);
         if new > size || over > size {
+            // What is open can no longer be told: from here on any page may be a device's.
             queue.open.clear();
+            queue.first = vec![0..u64::MAX];
             return Err(Broken);
         }
         let mut heads = Vec::with_capacity(over.into());
@@ -126,8 +131,10 @@ impl Rings {
         }
         for at in 0..new {
             let head: u16 = self.get(queue.ring.avail + 4 + 2 * u64::from(from.wrapping_add(at) % size))?;
-            let ranges = self.chain(queue.ring, head)?;
-            sure &= queue.open.insert(head, ranges).is_none();
+            // One that cannot be right is served by no device, and hides none of those behind it.
+            let ranges = self.chain(queue.ring, head);
+            sure &= ranges.is_ok();
+            sure &= queue.open.insert(head, ranges.unwrap_or_default()).is_none();
         }
         if sure { Ok(()) } else { Err(Broken) }
     }
@@ -149,8 +156,11 @@ impl Rings {
                 (table, size, at) = (start, length / 16, 0);
                 continue;
             }
+            if !self.guest.check_range(GuestAddress(start), length as usize) {
+                return Err(Broken);
+            }
             if flags & WRITABLE != 0 {
-                ranges.push(start..start.saturating_add(length.into()));
+                ranges.push(start..start + u64::from(length));
             }
             if flags & NEXT == 0 {
                 return Ok(ranges);

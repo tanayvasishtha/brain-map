@@ -345,9 +345,14 @@ impl<O: Others> Worker<O> {
         loop {
             self.cpus.interrupt();
             let asked = Instant::now();
-            while asked.elapsed() < KVM_LOGS {
-                self.rings.look(); // a request that comes and goes unseen would put all in doubt
+            if began.elapsed() > 3 * KVM_LOGS && !complete {
+                // A processor that waits for its turn may be waiting for this one.
+                std::thread::sleep(KVM_LOGS);
             }
+            while asked.elapsed() < KVM_LOGS {
+                std::hint::spin_loop();
+            }
+            self.rings.look(); // a request that comes and goes unseen would put all in doubt
             // The log is read once more after the processors are known to be done.
             if self.wrote(page) {
                 return Some(true);

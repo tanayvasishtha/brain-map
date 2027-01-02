@@ -286,6 +286,36 @@ fn a_request_from_before_the_guard_is_left_alone() {
 }
 
 #[test]
+fn what_is_left_of_ended_requests_hides_no_damage() {
+    let others = Fake::default();
+    let machine = Machine::start(others.clone());
+    std::thread::sleep(Duration::from_millis(20));
+    // A request that ended, whose list of descriptors now holds something else: all of the memory, it seems.
+    descriptor(&machine, TABLE, 0x8000, 16, INDIRECT);
+    descriptor(&machine, 0x8000, 0, 1 << 20, WRITABLE);
+    publish(&machine, 0);
+    end(&machine, 0);
+    *lock(&others.0) = lock(&device().0).clone();
+    std::thread::sleep(Duration::from_millis(50));
+    machine.guest.write_obj(5u64, GuestAddress(LEFT)).unwrap();
+    assert!(machine.until(|| machine.number(LEFT) == LEFT * 0x0101_0101));
+}
+
+#[test]
+fn a_broken_request_hides_none_behind_it() {
+    let machine = Machine::start(device());
+    descriptor(&machine, TABLE, u64::MAX - 5, 4096, WRITABLE);
+    descriptor(&machine, TABLE + 16, LEFT, 4096, WRITABLE);
+    // Both at once, so that one look finds the two.
+    machine.guest.write_obj(1u16, GuestAddress(AVAIL + 6)).unwrap();
+    machine.guest.write_obj(2u16, GuestAddress(AVAIL + 2)).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    machine.guest.write_obj(5u64, GuestAddress(LEFT)).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(machine.number(LEFT), 5);
+}
+
+#[test]
 fn a_device_busy_elsewhere_hides_no_damage() {
     let machine = Machine::start(device());
     descriptor(&machine, TABLE, 0x5000, 4096, WRITABLE);

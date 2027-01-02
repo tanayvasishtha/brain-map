@@ -2,7 +2,9 @@
 
 **One running computer, copied 2,376 times. In each copy, a different page of memory is wrecked before its next instruction.**
 
-![The film: a computer playing Doom smears everything that moves after losing 4 KiB of memory. Then 2,376 copies of it fill a wall, each loses a different page, and the wall fills with colours: 97 glitched, 541 lost the game, 380 lost Linux, 217 stopped.](clips/doom.webp)
+[![The film: a computer playing Doom smears everything that moves after losing 4 KiB of memory. Then 2,376 copies of it fill a wall, each loses a different page, and the wall fills with colours: 97 glitched, 541 lost the game, 380 lost Linux, 217 stopped.](clips/doom.webp)](https://youtu.be/5xx6-aKpLRQ)
+
+**[Watch the film on YouTube](https://youtu.be/5xx6-aKpLRQ)** (3 minutes, with sound): the map, the guard, the bank and the disks.
 
 Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every copy from outside, and draws a map of what a running computer can lose. Then it repairs them. A guard inside virtax finds damaged memory while the machine runs and puts it right: of 1,307 copies that damage had hurt, 64 were left. The same question was put to a bank on SQLite and to virtax's own disks. Both gave out wrong data with no error, and this repository has a change for each.
 

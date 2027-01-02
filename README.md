@@ -4,6 +4,8 @@
 
 [![The film: a computer playing Doom smears everything that moves after losing 4 KiB of memory. Then 2,376 copies of it fill a wall, each loses a different page, and the wall fills with colours: 97 glitched, 541 lost the game, 380 lost Linux, 217 stopped.](clips/doom.webp)](https://youtu.be/5xx6-aKpLRQ)
 
+**[Open the wall in your browser](https://tanayvasishtha.github.io/brain-map/)** and click any screen to play it.
+
 **[Watch the film on YouTube](https://youtu.be/5xx6-aKpLRQ)** (3 minutes, with sound): the map, the guard, the bank and the disks.
 
 Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every copy from outside, and draws a map of what a running computer can lose. Then it repairs them. A guard inside virtax finds damaged memory while the machine runs and puts it right: of 1,307 copies that damage had hurt, 64 were left. The same question was put to a bank on SQLite and to virtax's own disks. Both gave out wrong data with no error, and this repository has a change for each.
@@ -16,14 +18,14 @@ Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every 
 | [A bank on SQLite](#what-it-found-in-a-bank) | One byte in each of 9,332 copies | **191** banks wrong, and SQLite said "ok" | **4**, with [about 40 lines](patch/sqlite-check-log-reads.patch) |
 | [virtax's disks](#what-it-found-in-virtax) | One bit in a block, in one copy or both | **850** of 2,000 blocks read wrong, no error | **0** wrong, and 100 errors where both copies were bad, with [about 1,200 lines](patch/virtax-check-disk-reads.patch) |
 
-**See it on any computer.** The recordings are in the repository:
+**See it without virtax.** The recordings are at [tanayvasishtha.github.io/brain-map](https://tanayvasishtha.github.io/brain-map/). They are in the repository too, so the page also runs offline:
 
 ```sh
 git clone https://github.com/tanayvasishtha/brain-map
 python3 -m http.server -d brain-map/web 8391
 ```
 
-Open `http://localhost:8391`, and click any screen on the wall to play it. To make the maps yourself, see [Run it](#run-it).
+Open `http://localhost:8391`. To make the maps yourself, see [Run it](#run-it).
 
 Made for the virtax holiday hackathon by [@TanayVasishtha](https://x.com/TanayVasishtha).
 

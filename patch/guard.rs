@@ -339,7 +339,7 @@ impl<O: Others> Worker<O> {
     }
 
     /// Whether the machine wrote what was just read from the page, or None if that cannot be told yet.
-    fn wrote_by_now(&self, page: usize) -> Option<bool> {
+    fn wrote_by_now(&mut self, page: usize) -> Option<bool> {
         let (before, began) = (self.cpus.left(), Instant::now());
         // Reading the log makes each processor that is in the machine leave it, soon after.
         while !self.cpus.emptied(&before) {
@@ -349,7 +349,7 @@ impl<O: Others> Worker<O> {
             if began.elapsed() > PATIENCE {
                 return None;
             }
-            std::hint::spin_loop();
+            self.rings.look(); // a request that comes and goes unseen would put all in doubt
         }
         let sure = Instant::now();
         while sure.elapsed() < KVM_LOGS {

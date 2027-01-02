@@ -51,7 +51,7 @@ fi
 python3 "$here/patch/apply.py" virtax
 cd virtax
 if [ "${1:-}" = test ]; then
-    cargo test -p virtax-vmm --lib -- brainmap guard:: # the guard's need /dev/kvm
+    cargo test -p virtax-vmm --lib -- --nocapture --test-threads=2 brainmap guard:: # the guard's need /dev/kvm, and processors to themselves
     exit
 fi
 cargo build --release -p virtax-vmm

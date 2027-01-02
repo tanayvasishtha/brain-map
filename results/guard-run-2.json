@@ -1,0 +1,197 @@
+{
+  "controls_identical": true,
+  "tics_agreed": 70,
+  "pages_used": 2395,
+  "pages": 32768,
+  "guard": {
+    "without": {
+      "same": 1138,
+      "linux": 354,
+      "machine": 233,
+      "game": 572,
+      "picture": 98
+    },
+    "with": {
+      "same": 2339,
+      "linux": 26,
+      "machine": 25,
+      "game": 5
+    },
+    "moved": {
+      "same > same": 1137,
+      "linux > same": 329,
+      "linux > linux": 20,
+      "machine > same": 207,
+      "game > same": 568,
+      "machine > machine": 23,
+      "picture > same": 98,
+      "game > linux": 3,
+      "linux > game": 3,
+      "same > game": 1,
+      "game > game": 1,
+      "linux > machine": 2,
+      "machine > linux": 3
+    },
+    "put_right": 2313,
+    "after_us": {
+      "median": 4015,
+      "99th": 36503,
+      "last": 60951
+    },
+    "put_right_elsewhere": 0,
+    "late": 2105,
+    "put_off": 1925,
+    "parts": {
+      "linux: Linux's code": {
+        "pages": 762,
+        "hurt": 302,
+        "hurt_with_guard": 13
+      },
+      "linux: Linux's small records": {
+        "pages": 332,
+        "hurt": 118,
+        "hurt_with_guard": 12
+      },
+      "linux: Linux's own data": {
+        "pages": 290,
+        "hurt": 113,
+        "hurt_with_guard": 14
+      },
+      "game: Doom's own memory": {
+        "pages": 153,
+        "hurt": 103,
+        "hurt_with_guard": 0
+      },
+      "linux: Linux's working memory": {
+        "pages": 184,
+        "hurt": 67,
+        "hurt_with_guard": 14
+      },
+      "game: Doom's code": {
+        "pages": 62,
+        "hurt": 62,
+        "hurt_with_guard": 0
+      },
+      "game: The level's lines": {
+        "pages": 56,
+        "hurt": 54,
+        "hurt_with_guard": 0
+      },
+      "linux: A page table": {
+        "pages": 57,
+        "hurt": 49,
+        "hurt_with_guard": 3
+      },
+      "game: The level's wall pieces": {
+        "pages": 45,
+        "hurt": 45,
+        "hurt_with_guard": 0
+      },
+      "other: Another program's memory": {
+        "pages": 78,
+        "hurt": 41,
+        "hurt_with_guard": 0
+      },
+      "game: The level's wall sides": {
+        "pages": 22,
+        "hurt": 22,
+        "hurt_with_guard": 0
+      },
+      "files: A piece of a file": {
+        "pages": 33,
+        "hurt": 20,
+        "hurt_with_guard": 0
+      },
+      "game: The level's drawing order": {
+        "pages": 17,
+        "hurt": 17,
+        "hurt_with_guard": 0
+      },
+      "game: The level's rooms": {
+        "pages": 12,
+        "hurt": 12,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable finesine, the sine table": {
+        "pages": 10,
+        "hurt": 10,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture SKY1": {
+        "pages": 9,
+        "hurt": 9,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable states, the table of what every creature does next": {
+        "pages": 8,
+        "hurt": 8,
+        "hurt_with_guard": 0
+      },
+      "game: The level's floor areas": {
+        "pages": 6,
+        "hurt": 6,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable visplanes, the list of floors and ceilings to draw": {
+        "pages": 8,
+        "hurt": 6,
+        "hurt_with_guard": 0
+      },
+      "game: The level's corners": {
+        "pages": 6,
+        "hurt": 6,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture WALL62_1": {
+        "pages": 5,
+        "hurt": 5,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture WALL24_1": {
+        "pages": 4,
+        "hurt": 4,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable viewangletox, the table from angle to screen column": {
+        "pages": 4,
+        "hurt": 4,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable finetangent, the tangent table": {
+        "pages": 4,
+        "hurt": 4,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's REJECT, the table of who can see whom": {
+        "pages": 5,
+        "hurt": 3,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture AG128_1": {
+        "pages": 3,
+        "hurt": 3,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture RW47_1": {
+        "pages": 3,
+        "hurt": 3,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable zlight, the table of light by distance": {
+        "pages": 3,
+        "hurt": 3,
+        "hurt_with_guard": 0
+      },
+      "game: Doom's variable tantoangle, the angle table": {
+        "pages": 3,
+        "hurt": 3,
+        "hurt_with_guard": 0
+      },
+      "game: Wall picture WALL62_2": {
+        "pages": 2,
+        "hurt": 2,
+        "hurt_with_guard": 0
+      }
+    }
+  }
+}

@@ -8,7 +8,9 @@
 //!
 //! What may write a page, and how each is told from damage:
 //!
-//! - The machine's processors, and KVM for them: the dirty log.
+//! - The machine's processors, and KVM for them: the dirty log. A write can be
+//!   in memory before it is in the log, so nothing is put right until every
+//!   processor has handed over what it wrote (`guard_cpus.rs`).
 //! - A device: it writes only where a descriptor of its queues lets it
 //!   (`guard_rings.rs`). A page that one was given since it was last seen
 //!   right is let go of and never put right.
@@ -23,6 +25,7 @@
 //! passes, in microseconds. `/run/brainmap/hot` may name pages to look at
 //! first, as frame numbers.
 
+use std::collections::HashMap;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::Path;
@@ -32,9 +35,10 @@ use std::time::{Duration, Instant};
 
 use anyhow::Context;
 use kvm_bindings::{KVM_CAP_MANUAL_DIRTY_LOG_PROTECT2, kvm_enable_cap};
-use kvm_ioctls::VmFd;
+use kvm_ioctls::{VcpuFd, VmFd};
 use vm_memory::{GuestMemoryBackend, GuestMemoryMmap, GuestMemoryRegion};
 
+pub use super::guard_cpus::Cpus;
 pub use super::guard_rings::Ring;
 use super::guard_rings::Rings;
 
@@ -49,6 +53,10 @@ const QUIET: Duration = Duration::from_millis(500);
 const PARTS: usize = 16;
 /// How many pages are gone over between two looks at the devices' queues.
 const STRETCH: usize = 32;
+/// How long a change is looked into before it is left for the next pass.
+const PATIENCE: Duration = Duration::from_millis(1);
+/// KVM writes a little of the machine's memory itself, and logs it right after. It does so without being interrupted.
+const KVM_LOGS: Duration = Duration::from_micros(20);
 
 type Copy = Box<[u64; WORDS]>;
 
@@ -89,6 +97,10 @@ pub struct Told {
     pub guarded: usize,
     /// Changes that a device or a pause may have made.
     pub unsure: u64,
+    /// Writes of the machine's that were seen before they were in the log.
+    pub late: u64,
+    /// Changes left for the next pass: a processor had not handed over what it wrote.
+    pub put_off: u64,
     pub passes: u64,
 }
 
@@ -117,6 +129,8 @@ enum Verdict {
     Right,
     Written,
     Unsure,
+    /// It changed, and it is too early to say why.
+    Early,
 }
 
 /// Pages gone over in turn. `before` was taken before the last look at any of
@@ -139,11 +153,14 @@ struct Worker<O> {
     /// Keeps the memory mapped.
     _guest: GuestMemoryMmap,
     others: O,
+    cpus: Cpus,
     rings: Rings,
     slots: Vec<Slot>,
     copies: Vec<Option<Copy>>,
     /// Pages let go of, with what they held when their log was last cleared.
     loose: Vec<(usize, Option<Copy>)>,
+    /// Pages whose change was put off, with the last moment before which they were right.
+    early: HashMap<usize, Option<Moment>>,
     hot: Round,
     rest: Round,
     told: Arc<Mutex<Told>>,
@@ -184,7 +201,7 @@ impl Ready {
 
 /// Copies the hot pages. Called with every processor held, so what is copied
 /// is what the machine starts with.
-pub fn ready(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, others: impl Others + 'static) -> Option<Ready> {
+pub fn ready<'a>(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, vcpus: impl IntoIterator<Item = &'a VcpuFd>, others: impl Others + 'static) -> Option<Ready> {
     if !wanted() {
         return None;
     }
@@ -193,15 +210,22 @@ pub fn ready(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, others: impl Others + 'sta
         tracing::error!(%error, "this machine has no guard: KVM keeps no log of what it writes");
         return None;
     }
+    let cpus = match Cpus::of(vcpus) {
+        Ok(cpus) => cpus,
+        Err(error) => {
+            tracing::error!(%error, "this machine has no guard");
+            return None;
+        }
+    };
     let root = Path::new(ROOT);
     let words = |name: &str| fs::read_to_string(root.join(name)).unwrap_or_default();
     let rest = Duration::from_micros(words("guard").trim().parse().unwrap_or(1000));
     let hot: Vec<u64> = words("hot").split_whitespace().filter_map(|word| word.parse().ok()).collect();
-    Some(prepare(vm, guest, others, &hot, rest))
+    Some(prepare(vm, guest, cpus, others, &hot, rest))
 }
 
-fn prepare(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, others: impl Others + 'static, hot: &[u64], rest: Duration) -> Ready {
-    let mut worker = Worker::new(vm, guest, others, hot);
+fn prepare(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, cpus: Cpus, others: impl Others + 'static, hot: &[u64], rest: Duration) -> Ready {
+    let mut worker = Worker::new(vm, guest, cpus, others, hot);
     let told = Arc::clone(&worker.told);
     let run = Box::new(move |stop: &AtomicBool| {
         worker.began = Instant::now();
@@ -225,7 +249,7 @@ fn prepare(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, others: impl Others + 'stati
 }
 
 impl<O: Others> Worker<O> {
-    fn new(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, others: O, hot: &[u64]) -> Self {
+    fn new(vm: &Arc<VmFd>, guest: &GuestMemoryMmap, cpus: Cpus, others: O, hot: &[u64]) -> Self {
         let rings = Rings::new(guest, &others.rings());
         let mut slots = Vec::new();
         let mut first = 0;
@@ -239,10 +263,12 @@ impl<O: Others> Worker<O> {
             vm: Arc::clone(vm),
             _guest: guest.clone(),
             others,
+            cpus,
             rings,
             slots,
             copies: (0..first).map(|_| None).collect(),
             loose: Vec::new(),
+            early: HashMap::new(),
             hot: Round::of(Vec::new()),
             rest: Round::of(Vec::new()),
             told: Arc::default(),
@@ -312,13 +338,42 @@ impl<O: Others> Worker<O> {
         self.log(slot).is_none_or(|log| log[bit / 64] >> (bit % 64) & 1 == 1)
     }
 
+    /// Whether the machine wrote what was just read from the page, or None if that cannot be told yet.
+    fn wrote_by_now(&mut self, page: usize) -> Option<bool> {
+        let (before, began) = (self.cpus.left(), Instant::now());
+        let mut complete = false;
+        loop {
+            self.cpus.interrupt();
+            let asked = Instant::now();
+            if began.elapsed() > 3 * KVM_LOGS && !complete {
+                // A processor that waits for its turn may be waiting for this one.
+                std::thread::sleep(KVM_LOGS);
+            }
+            while asked.elapsed() < KVM_LOGS {
+                std::hint::spin_loop();
+            }
+            self.rings.look(); // a request that comes and goes unseen would put all in doubt
+            // The log is read once more after the processors are known to be done.
+            if self.wrote(page) {
+                return Some(true);
+            }
+            if complete {
+                return Some(false);
+            }
+            complete = self.cpus.emptied(&before);
+            if !complete && began.elapsed() > PATIENCE {
+                return None;
+            }
+        }
+    }
+
     fn pass(&mut self) {
         let mut hot = std::mem::replace(&mut self.hot, Round::of(Vec::new()));
         let mut rest = std::mem::replace(&mut self.rest, Round::of(Vec::new()));
         let (all, part) = (hot.pages.len(), rest.pages.len().div_ceil(PARTS));
         self.look(&mut hot, all);
         self.look(&mut rest, part);
-        let oldest = [&hot, &rest].iter().filter_map(|round| round.before).map(|before| before.look).min();
+        let oldest = [hot.before, rest.before].into_iter().chain(self.early.values().copied()).flatten().map(|before| before.look).min();
         self.rings.forget(oldest.unwrap_or(0));
         (self.hot, self.rest) = (hot, rest);
         lock(&self.told).passes += 1;
@@ -335,12 +390,17 @@ impl<O: Others> Worker<O> {
             let page = round.pages[round.at];
             round.at = (round.at + 1) % round.pages.len();
             if let Some(copy) = self.copies[page].take() {
+                // What happened since it was last right counts, and not only since it was last looked at.
+                let before = self.early.remove(&page).unwrap_or(round.before);
                 let verdict = match self.same(page, &copy) {
                     true => Verdict::Right,
-                    false => self.settle(page, &copy, round.before),
+                    false => self.settle(page, &copy, before),
                 };
+                if verdict == Verdict::Early {
+                    self.early.insert(page, before);
+                }
                 match verdict {
-                    Verdict::Right => self.copies[page] = Some(copy),
+                    Verdict::Right | Verdict::Early => self.copies[page] = Some(copy),
                     Verdict::Written | Verdict::Unsure => {
                         self.loose.push((page, None));
                         let mut told = lock(&self.told);
@@ -361,6 +421,17 @@ impl<O: Others> Worker<O> {
         std::sync::atomic::fence(Ordering::SeqCst);
         if self.wrote(page) {
             return Verdict::Written;
+        }
+        match self.wrote_by_now(page) {
+            Some(false) => {}
+            Some(true) => {
+                lock(&self.told).late += 1;
+                return Verdict::Written;
+            }
+            None => {
+                lock(&self.told).put_off += 1;
+                return Verdict::Early;
+            }
         }
         let now = self.moment();
         let (Some(now), Some(before)) = (now, before) else {

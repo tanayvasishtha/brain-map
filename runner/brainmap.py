@@ -297,6 +297,8 @@ def guarded(state: dict, touched: list[int], chosen: list[int], frames: dict[int
         "guarded": statistics.median(one["report"].guard[0] for one in left),
         "passes_a_second": round(statistics.median(one["report"].guard[1] for one in left) * 1000 / RUN_MS),
         "unsure": statistics.median(one["report"].guard[2] for one in left),
+        "late": sum(one["report"].guard[3] for one in left),
+        "put_off": sum(one["report"].guard[4] for one in left),
     }
     print(json.dumps({"undamaged": alone}), flush=True)
     with_guard = {one["block"]: one for one in every(fewer, chosen)}
@@ -309,7 +311,7 @@ def guarded(state: dict, touched: list[int], chosen: list[int], frames: dict[int
         found = [when for at, when in one["report"].mended if at // PAGE == block // state["places"]]
         elsewhere = len(one["report"].mended) - len(found)
         rows.append({"block": block, "guard": bool(one["report"].guard), "owner": owner, "held": what, "without": other["outcome"], "with": one["outcome"], "after_us": found[0] if found else None,
-                     "let_go": {None: "", True: "unsure", False: "written"}[one["report"].let_go.get(block // state["places"])], "heart": one["report"].last_heart_ms, "passes": (one["report"].guard + [0, 0])[1], "elsewhere": elsewhere})
+                     "let_go": {None: "", True: "unsure", False: "written"}[one["report"].let_go.get(block // state["places"])], "heart": one["report"].last_heart_ms, "passes": (one["report"].guard + [0, 0])[1], "elsewhere": elsewhere, "late": (one["report"].guard + [0] * 5)[3], "put_off": (one["report"].guard + [0] * 5)[4]})
         pair = f"{other['outcome']} > {one['outcome']}"
         moved[pair] = moved.get(pair, 0) + 1
     times = sorted(row["after_us"] for row in rows if row["after_us"] is not None)
@@ -328,7 +330,7 @@ def guarded(state: dict, touched: list[int], chosen: list[int], frames: dict[int
     (out / "guard.json").write_text(json.dumps({"undamaged": alone, "pages": rows}, separators=(",", ":")))
     return {"without": summary(list(without.values())), "with": summary(list(with_guard.values())), "moved": moved,
             "put_right": len(times), "after_us": {"median": times[len(times) // 2], "99th": times[len(times) * 99 // 100], "last": times[-1]} if times else {},
-            "put_right_elsewhere": sum(row["elsewhere"] for row in rows), "parts": dict(sorted(parts.items(), key=lambda part: -part[1]["hurt"])[:30])}
+            "put_right_elsewhere": sum(row["elsewhere"] for row in rows), "late": sum(row["late"] for row in rows), "put_off": sum(row["put_off"] for row in rows), "parts": dict(sorted(parts.items(), key=lambda part: -part[1]["hurt"])[:30])}
 
 
 def main() -> None:

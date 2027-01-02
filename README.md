@@ -4,12 +4,12 @@
 
 ![The film: a computer playing Doom smears everything that moves after losing 4 KiB of memory. Then 2,376 copies of it fill a wall, each loses a different page, and the wall fills with colours: 97 glitched, 541 lost the game, 380 lost Linux, 217 stopped.](clips/doom.webp)
 
-Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every copy from outside, and draws a map of what a running computer can lose. Then it repairs them. A guard inside virtax finds damaged memory while the machine runs and puts it right: of 1,282 copies that damage had hurt, 41 were left. The same question was put to a bank on SQLite and to virtax's own disks. Both gave out wrong data with no error, and this repository has a change for each.
+Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every copy from outside, and draws a map of what a running computer can lose. Then it repairs them. A guard inside virtax finds damaged memory while the machine runs and puts it right: of 1,307 copies that damage had hurt, 64 were left. The same question was put to a bank on SQLite and to virtax's own disks. Both gave out wrong data with no error, and this repository has a change for each.
 
 | | What was damaged | What happened | With the change |
 |---|---|---|---|
 | [Doom](#what-it-found-in-doom) | One page in each of 2,376 copies | Every page of Doom's code was fatal. 6 in 10 of Linux's changed nothing on screen | See the next row |
-| [Doom, guarded](#the-guard-repairing-a-running-machine) | The same page in two copies, 2,432 times over | **1,282** copies hurt | **41**, with [a guard in virtax](patch/guard.rs) that repairs memory while the machine runs |
+| [Doom, guarded](#the-guard-repairing-a-running-machine) | The same page in two copies, 2,430 times over | **1,307** copies hurt | **64**, with [a guard in virtax](patch/guard.rs) that repairs memory while the machine runs |
 | [A bank on SQLite](#what-it-found-in-a-bank) | One byte in each of 9,332 copies | **191** banks wrong, and SQLite said "ok" | **4**, with [about 40 lines](patch/sqlite-check-log-reads.patch) |
 | [virtax's disks](#what-it-found-in-virtax) | One bit in a block, in one copy or both | **850** of 2,000 blocks read wrong, no error | **0** wrong, and 100 errors where both copies were bad, with [about 1,200 lines](patch/virtax-check-disk-reads.patch) |
 
@@ -100,39 +100,41 @@ The map shows what one wrecked page does. So I built something that undoes it wh
 
 On virtax 0.1.30, every page Doom used was wrecked twice from one capture, in a copy without the guard and in a copy with it:
 
-| 2,432 pages, 4 KiB wrecked in each | Without the guard | With the guard |
+| 2,430 pages, 4 KiB wrecked in each | Without the guard | With the guard |
 |---|---|---|
-| Every frame right | 1,150 | **2,391** |
-| Glitched | 98 | 0 |
-| Game died | 530 | 4 |
-| Linux died | 453 | 17 |
-| Machine stopped | 201 | 20 |
-| **Hurt in any way** | **1,282** | **41** |
+| Every frame right | 1,123 | **2,366** |
+| Glitched | 93 | 1 |
+| Game died | 529 | 9 |
+| Linux died | 483 | 33 |
+| Machine stopped | 202 | 21 |
+| **Hurt in any way** | **1,307** | **64** |
 
-It saved 1,241 of the 1,282 copies that were hurt without it (97%). 5 of those were let go of by the guard and got through without a repair. No copy was hurt only with it. Not one copy was hurt by damage to Doom's own pages, where there were 540. Half of the repairs were done 1.2 ms after the machine started, and 99% within 10 ms. In 40 undamaged copies it repaired nothing, and all 40 drew the right frames.
+It saved 1,245 of the 1,307 copies that were hurt without it (95%). 2 were hurt only with it, and in those it had let go of the page and changed nothing. Damage to Doom's own pages hurt 538 copies without the guard and none with it. Half of the repairs were done 1.5 ms after the machine started, and 99% within 15 ms. In 40 undamaged copies it repaired nothing, and all 40 drew the right frames. A second full run from another capture gave 1,257 hurt without the guard and 56 with it. In neither run did it repair a page that was not damaged.
 
 | Part | Pages | Hurt without | Hurt with |
 |---|---|---|---|
 | Doom's code | 61 | 61 | 0 |
-| The rest of Doom | 585 | 479 | 0 |
-| Linux's code | 775 | 301 | 13 |
-| Page tables | 66 | 56 | 2 |
-| The rest of Linux | 821 | 320 | 26 |
-| Other programs and files | 124 | 65 | 0 |
+| The rest of Doom | 584 | 477 | 0 |
+| Linux's code | 778 | 324 | 21 |
+| Page tables | 59 | 47 | 3 |
+| The rest of Linux | 823 | 338 | 40 |
+| Other programs and files | 125 | 60 | 0 |
 
-**How it knows damage from a write.** KVM can log which pages a machine writes. The guard keeps a copy of memory and compares. If a page changed and is not in the log, the machine did not write it. Devices write without the log, so the guard also follows every queue they are served from, and knows which bytes each open request lets a device write. What changed over a pause is left alone too. If anything could have written the page, the guard does not touch it. Each 8 bytes are put back only if they still hold what was found wrong, so a write of the machine's is never undone. Its 11 tests run on a real virtual machine, and include devices that end requests out of order and use a descriptor again at once.
+**How it knows damage from a write.** KVM can log which pages a machine writes. The guard keeps a copy of memory and compares. If a page changed and is not in the log, the machine did not write it. Devices write without the log, so the guard also follows every queue they are served from, and knows which bytes each open request lets a device write. What changed over a pause is left alone too. If anything could have written the page, the guard does not touch it. Each 8 bytes are put back only if they still hold what was found wrong, so a write of the machine's is never undone. Its 15 tests run on a real virtual machine, and include devices that end requests out of order and use a descriptor again at once.
+
+**The bug that the bank found.** The first version passed the Doom map without one wrong repair. Then it ran under the bank, on another server: [762 wrong repairs](results/guard-bank-first-version.json), and 91 copies that had been fine without the guard lost Linux. That server's processor (an Intel Xeon 6975P-C) queues the addresses it writes, and hands them to KVM only when it next leaves the machine. So the guard could see a write in memory before it was in the log, take it for damage and undo it. Now it puts nothing right until every processor is known to have handed over its queue. It interrupts them, and watches KVM's own counters for the proof ([`patch/guard_cpus.rs`](patch/guard_cpus.rs)). A test that writes without ever leaving the machine covers it. GitHub gives each job whatever server is free, so the tests run on four at a time, and that processor was among them.
 
 <details>
 <summary><b>What it cannot do, and what it costs</b></summary>
 
-- It guards memory the machine is not writing. A page it writes is taken up again after it was left alone for half a second. Of the 41 copies still hurt, in 36 KVM's log had the page as written by the machine before the guard came round, in 2 a device might have written it, and in 3 the guard had not reached the page or had seen no change.
+- It guards memory the machine is not writing. A page it writes is taken up again after it was left alone for half a second. Of the 64 copies still hurt, in 55 KVM's log had the page as written by the machine before the guard came round, in 7 a device might have written it, and in 2 the guard had not reached the page or had seen no change.
 - Damage that is read before the guard comes round has already done its harm.
 - In this trial it looked first at the pages that earlier copies of the same point had used. Without that list, a page is guarded once it has been left alone for half a second, and all of memory is gone over in 16 passes.
 - It keeps a second copy of the machine's memory. Here it ran without a rest, and kept one processor busy. It can be told to rest between passes, and then finds damage later. What that saves was not measured.
 - The damage here was made by this project, after the guard had taken its copy. Memory with error correction repairs single bits by itself. This is for what gets past it, or for servers without it.
 - It is off unless `/run/brainmap/guard` exists.
 
-`runner/brainmap.py guard` runs the comparison. In a first trial of 240 pages the guard left 16 hurt. Nearly all of those came from letting go of a page whenever any device was busy, so now it follows what each device was given.
+`runner/brainmap.py guard` runs the comparison.
 
 </details>
 
@@ -339,7 +341,7 @@ A program fits if undamaged copies of it draw the same thing on the same tic, so
 
 ## What is new
 
-Written during the hackathon: the patch that wrecks a copy's memory and films it from the host, the guard that repairs memory with its 11 tests, the change to virtax's disk reads with its 19 tests, diskcheck, the change to SQLite, the two guests, the runner, the experiments and the page.
+Written during the hackathon: the patch that wrecks a copy's memory and films it from the host, the guard that repairs memory with its 15 tests, the change to virtax's disk reads with its 19 tests, diskcheck, the change to SQLite, the two guests, the runner, the experiments and the page.
 
 ## What is not new
 

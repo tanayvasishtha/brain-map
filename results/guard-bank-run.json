@@ -1,0 +1,198 @@
+{
+ "controls_identical": true,
+ "tics_agreed": 70,
+ "pages_used": 2369,
+ "pages": 32768,
+ "guard": {
+  "without": {
+   "same": 8947,
+   "linux": 88,
+   "game": 73,
+   "machine": 27,
+   "picture": 4,
+   "noticed": 135,
+   "wrong": 202
+  },
+  "with": {
+   "same": 9457,
+   "machine": 11,
+   "linux": 6,
+   "game": 2
+  },
+  "moved": {
+   "same > same": 8947,
+   "linux > same": 80,
+   "game > same": 72,
+   "machine > machine": 10,
+   "machine > same": 17,
+   "linux > linux": 6,
+   "picture > same": 4,
+   "noticed > same": 135,
+   "wrong > same": 202,
+   "linux > machine": 1,
+   "game > game": 1,
+   "linux > game": 1
+  },
+  "put_right": 8907,
+  "after_us": {
+   "median": 5706,
+   "99th": 54545,
+   "last": 97654
+  },
+  "put_right_elsewhere": 0,
+  "late": 9439,
+  "put_off": 9016,
+  "parts": {
+   "linux: Linux's code": {
+    "pages": 3100,
+    "hurt": 94,
+    "hurt_with_guard": 12
+   },
+   "game: SQLite's own page cache": {
+    "pages": 232,
+    "hurt": 45,
+    "hurt_with_guard": 0
+   },
+   "game: The bank's code": {
+    "pages": 468,
+    "hurt": 42,
+    "hurt_with_guard": 0
+   },
+   "linux: Linux's small records": {
+    "pages": 1444,
+    "hurt": 14,
+    "hurt_with_guard": 0
+   },
+   "linux: Linux's working memory": {
+    "pages": 712,
+    "hurt": 13,
+    "hurt_with_guard": 2
+   },
+   "linux: A page table": {
+    "pages": 232,
+    "hurt": 9,
+    "hurt_with_guard": 2
+   },
+   "game: The bank's own memory": {
+    "pages": 172,
+    "hurt": 8,
+    "hurt_with_guard": 0
+   },
+   "linux: Linux's own data": {
+    "pages": 1212,
+    "hurt": 7,
+    "hurt_with_guard": 3
+   },
+   "other: Another program's memory": {
+    "pages": 344,
+    "hurt": 5,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 343": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 511": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 525": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 531": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 532": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 544": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 547": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 601": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 613": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 619": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 625": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 637": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 640": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 649": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 650": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 655": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 661": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 662": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 667": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 668": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   },
+   "files: The database's log, page 670": {
+    "pages": 4,
+    "hurt": 4,
+    "hurt_with_guard": 0
+   }
+  }
+ }
+}

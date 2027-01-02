@@ -10,6 +10,7 @@ Brain Map does this on [virtax](https://github.com/boxd-sh/virtax), films every 
 |---|---|---|---|
 | [Doom](#what-it-found-in-doom) | One page in each of 2,376 copies | Every page of Doom's code was fatal. 6 in 10 of Linux's changed nothing on screen | See the next row |
 | [Doom, guarded](#the-guard-repairing-a-running-machine) | The same page in two copies, 2,430 times over | **1,307** copies hurt | **64**, with [a guard in virtax](patch/guard.rs) that repairs memory while the machine runs |
+| [The bank, guarded](#the-guard-repairing-a-running-machine) | The same byte in two copies, 9,476 times over | **202** banks wrong, and SQLite said "ok" | **0**, with the same guard and SQLite as it comes |
 | [A bank on SQLite](#what-it-found-in-a-bank) | One byte in each of 9,332 copies | **191** banks wrong, and SQLite said "ok" | **4**, with [about 40 lines](patch/sqlite-check-log-reads.patch) |
 | [virtax's disks](#what-it-found-in-virtax) | One bit in a block, in one copy or both | **850** of 2,000 blocks read wrong, no error | **0** wrong, and 100 errors where both copies were bad, with [about 1,200 lines](patch/virtax-check-disk-reads.patch) |
 
@@ -123,6 +124,21 @@ It saved 1,245 of the 1,307 copies that were hurt without it (95%). 2 were hurt 
 **How it knows damage from a write.** KVM can log which pages a machine writes. The guard keeps a copy of memory and compares. If a page changed and is not in the log, the machine did not write it. Devices write without the log, so the guard also follows every queue they are served from, and knows which bytes each open request lets a device write. What changed over a pause is left alone too. If anything could have written the page, the guard does not touch it. Each 8 bytes are put back only if they still hold what was found wrong, so a write of the machine's is never undone. Its 15 tests run on a real virtual machine, and include devices that end requests out of order and use a descriptor again at once.
 
 **The bug that the bank found.** The first version passed the Doom map without one wrong repair. Then it ran under the bank, on another server: [762 wrong repairs](results/guard-bank-first-version.json), and 91 copies that had been fine without the guard lost Linux. That server's processor (an Intel Xeon 6975P-C) queues the addresses it writes, and hands them to KVM only when it next leaves the machine. So the guard could see a write in memory before it was in the log, take it for damage and undo it. Now it puts nothing right until every processor is known to have handed over its queue. It interrupts them, and watches KVM's own counters for the proof ([`patch/guard_cpus.rs`](patch/guard_cpus.rs)). A test that writes without ever leaving the machine covers it. GitHub gives each job whatever server is free, so the tests run on four at a time, and that processor was among them.
+
+**The bank again, with the guard as it is now.** One byte was changed in each of 9,476 places, in a copy without the guard and in a copy with it. SQLite is version 3.50.4, unchanged:
+
+| 9,476 places, 1 byte changed in each | Without the guard | With the guard |
+|---|---|---|
+| No change | 8,947 | **9,457** |
+| **Wrong, and SQLite said ok** | **202** | **0** |
+| SQLite reported an error | 135 | 0 |
+| Bank crashed | 73 | 2 |
+| Linux died | 88 | 6 |
+| Machine stopped | 27 | 11 |
+| Screen damaged, data right | 4 | 0 |
+| **Hurt in any way** | **529** | **19** |
+
+It repaired no page that was not damaged, and no copy was hurt only with it. Half of the repairs were done within 5.7 ms of the machine starting, and 99% within 55 ms. All 19 that were left were hit in Linux's own memory. This run got an AMD EPYC 9V74, where KVM showed no such queue in use. On the Intel processor, the fix was checked by the tests and not by a full bank run. The counts are in [`results/guard-bank-run.json`](results/guard-bank-run.json), and every place is in [`results/guard-bank-pages.json`](results/guard-bank-pages.json).
 
 <details>
 <summary><b>What it cannot do, and what it costs</b></summary>

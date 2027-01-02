@@ -1,4 +1,6 @@
 // What a machine was given when it read 2,000 blocks of its disk: each square is one block of the trial in runner/disk.py.
+import { patient } from "./clips.js";
+
 const $ = (id) => document.getElementById(id);
 const COLOURS = { right: [93, 100, 143], wrong: [255, 122, 26], mended: [67, 197, 158], refused: [255, 200, 61] };
 const SWEEP = 1100;
@@ -139,7 +141,7 @@ async function start() {
   const get = () => fetch("disk.json", { signal: AbortSignal.timeout(8000) }).then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.status))));
   let found;
   try {
-    found = await get().catch(() => new Promise((done) => setTimeout(done, 600)).then(get));
+    found = await patient(get);
   } catch {
     $("intro").textContent = "The blocks did not load. Reload the page to try again.";
     return;

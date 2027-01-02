@@ -3,6 +3,8 @@
 A copy that barely changed is nearly all zeros, so thousands of clips fit in a repository.
 Layout before gzip: frame count (u32), then per frame the tic (u32) and 64,768 bytes
 (256 RGB colours, then 320 x 200 colour numbers).
+
+The control has nothing to be compared with, so it is woven instead: see `weave`.
 """
 from __future__ import annotations
 
@@ -44,6 +46,48 @@ def unpack(packed: bytes, control: dict[int, bytes]) -> dict[int, bytes]:
     return clip
 
 
+def groups(count: int) -> list[range]:
+    """The first frame alone, so that a page can show it at once, and then eight at a time."""
+    return [range(1)][:count] + [range(at, min(at + 8, count)) for at in range(1, count, 8)]
+
+
+def weave(clip: dict[int, bytes]) -> bytes:
+    """A whole clip, with the same column of neighbouring frames side by side.
+
+    gzip looks back 32 KiB and a frame is 64,000 bytes, so frame after frame it never finds
+    what they share. After the frame count (u32), each group holds its tics (u32), then its
+    colours, then for each of 320 columns that column of every frame.
+    """
+    tics = sorted(clip)
+    parts = [struct.pack("<I", len(tics))]
+    for group in groups(len(tics)):
+        some = [clip[tics[index]] for index in group]
+        parts += [struct.pack("<I", tics[index]) for index in group]
+        parts += [frame[:768] for frame in some]
+        parts += [frame[768 + column :: 320] for column in range(320) for frame in some]
+    return gzip.compress(b"".join(parts), 9, mtime=0)
+
+
+def unweave(packed: bytes) -> dict[int, bytes]:
+    data = gzip.decompress(packed)
+    (count,) = struct.unpack_from("<I", data)
+    clip, at = {}, 4
+    for group in groups(count):
+        many = len(group)
+        pixels = at + many * (4 + 768)
+        for place in range(many):
+            (tic,) = struct.unpack_from("<I", data, at + place * 4)
+            frame = bytearray(FRAME)
+            start = at + many * 4 + place * 768
+            frame[:768] = data[start : start + 768]
+            for column in range(320):
+                start = pixels + (column * many + place) * 200
+                frame[768 + column :: 320] = data[start : start + 200]
+            clip[tic] = bytes(frame)
+        at = pixels + many * 64000
+    return clip
+
+
 def small(frame: bytes) -> bytes:
     """A frame at a quarter of its size, 80 x 50, with its colours: a tile of the wall."""
     pixels = frame[768:]
@@ -51,8 +95,11 @@ def small(frame: bytes) -> bytes:
 
 
 def wall(last_frames: list[bytes]) -> bytes:
-    """The last frame of every copy that changed, in the map's order."""
-    return gzip.compress(b"".join(small(frame) for frame in last_frames), 6, mtime=0)
+    """The last frame of every copy that changed. Many ended on the same picture, so each picture
+    is in it once: first the picture's number (u16) for every copy in the map's order, then the pictures."""
+    places: dict[bytes, int] = {}
+    numbers = [places.setdefault(small(frame), len(places)) for frame in last_frames]
+    return gzip.compress(struct.pack(f"<{len(numbers)}H", *numbers) + b"".join(places), 9, mtime=0)
 
 
 def last(clip: dict[int, bytes], control: dict[int, bytes]) -> bytes:

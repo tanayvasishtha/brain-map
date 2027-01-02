@@ -1,4 +1,4 @@
-import { HEIGHT, WIDTH, draw, loadClip, loadWall, ramp, screen, streamClip } from "./clips.js";
+import { HEIGHT, WIDTH, draw, loadClip, loadWall, patient, ramp, screen, streamClip } from "./clips.js";
 
 const TICS_PER_SECOND = 35;
 const CALM_S = 0.9; // the captured instant, whole, before the damage
@@ -42,6 +42,8 @@ const pen = canvas.getContext("2d", { alpha: false });
 const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 let folder, page, control, tics, sheet, byMoment;
+let arrived; // the promise of the whole undamaged recording: `control` fills up until then
+let filling = true;
 let columns = 1;
 let marked = null; // the tile under the pointer or the keyboard
 let open = null; // the tile that fills the view
@@ -150,9 +152,7 @@ function want(index) {
   if (row.outcome === "same" || live.has(index)) return;
   const entry = { clip: null, last: [], screen: screen(), used: performance.now(), failed: false };
   live.set(index, entry);
-  const load = () => loadClip(`${folder}/clips/${row.block}.gz`, control);
-  const again = () => new Promise((done) => setTimeout(done, 600)).then(load); // a dropped connection gets one more try
-  load().catch(again).then((clip) => {
+  patient(() => loadClip(`${folder}/clips/${row.block}.gz`, arrived)).then((clip) => {
     entry.clip = clip;
     entry.last = [...clip.keys()].sort((one, other) => one - other);
     if (index === open) began = performance.now(); // it plays from its start, however slow the network was
@@ -313,7 +313,7 @@ function tick(now) {
   const waiting = open !== null && live.get(open) && !live.get(open).clip && !live.get(open).failed;
   if (waiting) step = -1;
   if (busy !== Boolean(waiting)) canvas.setAttribute("aria-busy", String((busy = Boolean(waiting))));
-  if (step > last + HOLD_S * TICS_PER_SECOND) {
+  if (step > last + HOLD_S * TICS_PER_SECOND && !filling) {
     began = now;
     step = -1;
   }
@@ -586,7 +586,7 @@ let lost = false; // a file never came, and the page has said so
 function shown(map, frames) {
   if (lost) return;
   if (!map || !frames || ready) return;
-  // One frame is here: the wall stands still on it until the rest has arrived.
+  // One frame is here: the wall stands still on it until it knows what broke.
   [page, control] = [map, frames];
   tics = [...frames.keys()];
   const count = page.blocks.length.toLocaleString("en");
@@ -601,34 +601,43 @@ function shown(map, frames) {
 }
 
 async function load(from) {
-  let map, frames;
-  const whole = streamClip(`${from}/clips/control.gz`, (some) => shown(map, (frames = some)));
-  const packed = fetch(`${from}/clips/wall.gz`);
-  for (const other of [whole, packed]) other.catch(() => {}); // told below, once
-  const answer = await fetch(`${from}/map.json`);
+  let map, frames, told;
+  const first = new Promise((done) => (told = done));
+  const stream = () => streamClip(`${from}/clips/whole.gz`, (some) => {
+    frames = some;
+    if (ready) [control, tics] = [some, [...some.keys()]];
+    shown(map, frames);
+    told();
+  });
+  const whole = patient(stream);
+  let tell;
+  const tints = new Promise((done) => (tell = done));
+  const wall = patient(async () => loadWall(await fetch(`${from}/clips/tiles.gz`), await tints));
+  for (const other of [whole, wall]) other.catch(() => {}); // told below, once
+  const answer = await patient(() => fetch(`${from}/map.json`));
   if (!answer.ok) return false;
   map = await answer.json();
   shown(map, frames);
   folder = from;
   const changed = map.blocks.filter((row) => row.outcome !== "same");
-  [control, sheet] = await Promise.all([whole, loadWall(packed, changed.map((row) => OUTCOMES[row.outcome].tint))]);
+  tell(changed.map((row) => OUTCOMES[row.outcome].tint));
+  [sheet] = await Promise.all([wall, Promise.race([first, whole])]);
   changed.forEach((row, index) => (row.place = sheet.places[index]));
-  tics = [...control.keys()].sort((one, other) => one - other);
+  // The wall plays what has arrived of the recording, and the rest as it comes.
+  [control, tics, arrived] = [frames, [...frames.keys()], whole];
+  whole.catch(() => {}).then(() => ((filling = false), (drawn = null)));
   map.blocks.forEach((row, index) => Object.assign(row, { index, moment: momentOf(row), part: partOf(row) }));
   byMoment = changed.sort((one, other) => one.moment - other.moment);
   ready = true;
   return true;
 }
 
-// A file can get lost on the way: once more, and then it is time to say so.
-const twice = (from) => load(from).catch(() => new Promise((done) => setTimeout(done, 600)).then(() => load(from)));
-
 async function start() {
   // The real map if there is one, and the preview if not.
   document.querySelector(`#which a:nth-child(${fixed ? 4 : bank ? 3 : 1})`).setAttribute("aria-current", "page");
   let found;
   try {
-    found = (await twice(fixed ? "fixed" : bank ? "bank" : "data")) || (!bank && (await twice("preview")));
+    found = (await load(fixed ? "fixed" : bank ? "bank" : "data")) || (!bank && (await load("preview")));
   } catch {
     lost = true;
     return void ($("intro").textContent = "The wall did not load. Reload the page to try again.");

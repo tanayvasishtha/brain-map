@@ -134,3 +134,7 @@ dd { font-weight: 600; max-width: 21em; white-space: nowrap; overflow: hidden; t
   .primary, #legend ~ .primary, .looks + .primary { width: 100%; }
   .looks button { padding: 0 0.75rem; font-size: 0.9375rem; }
 }
+/* A phone on its side: the picture needs the room more than the words. */
+@media (max-height: 480px) {
+  #overview #legend, #overview:has(#break:enabled) #intro { display: none; }
+}

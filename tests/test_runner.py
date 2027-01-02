@@ -1,4 +1,6 @@
+import gzip
 import pathlib
+import random
 import struct
 import sys
 import tempfile
@@ -103,6 +105,16 @@ class Clips(unittest.TestCase):
         control = {1: bytes([3]) * clips.FRAME}
         clip = {1: bytes([5]) * clips.FRAME, 2: bytes([9]) * clips.FRAME}
         self.assertEqual(clips.unpack(clips.pack(clip, control), control), clip)
+
+    def test_a_woven_clip_comes_back_whole(self):
+        for count in (1, 2, 9, 12):
+            clip = {7 + tic: random.Random(tic).randbytes(clips.FRAME) for tic in range(count)}
+            self.assertEqual(clips.unweave(clips.weave(clip)), clip)
+
+    def test_the_wall_holds_each_picture_once(self):
+        one, other = bytes([1]) * clips.FRAME, bytes([2]) * clips.FRAME
+        packed = gzip.decompress(clips.wall([one, other, one]))
+        self.assertEqual(packed, bytes([0, 0, 1, 0, 0, 0]) + clips.small(one) + clips.small(other))
 
     def test_a_tile_keeps_every_fourth_pixel(self):
         frame = bytes(768) + bytes(column % 256 for _ in range(200) for column in range(320))

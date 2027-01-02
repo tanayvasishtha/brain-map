@@ -1,10 +1,22 @@
-// Reads what runner/clips.py packs: gzip over frames of 256 RGB colours and then
-// 320 x 200 colour numbers, each frame XORed with the control's frame of that tic.
+// Reads what runner/clips.py packs. A damaged copy: gzip over frames of 256 RGB colours and then
+// 320 x 200 colour numbers, each frame XORed with the control's frame of that tic. The control: woven.
 export const WIDTH = 320;
 export const HEIGHT = 200;
 const COLOURS = 768;
 const FRAME = COLOURS + WIDTH * HEIGHT;
 const TILE = { width: WIDTH / 4, height: HEIGHT / 4 };
+
+// A file can get lost on the way: two more tries, and then it is time to say so.
+export async function patient(get) {
+  for (const pause of [500, 1500]) {
+    try {
+      return await get();
+    } catch {
+      await new Promise((done) => setTimeout(done, pause));
+    }
+  }
+  return get();
+}
 
 async function unzip(asked) {
   const answer = await asked;
@@ -12,16 +24,15 @@ async function unzip(asked) {
   return new Uint8Array(await new Response(answer.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
-// The undamaged recording, handed over while it still arrives: `first` is called as soon
-// as one frame is here, and the wall can be drawn from that.
-export async function streamClip(url, first) {
+// The undamaged recording, handed over while it still arrives: `more` is called for the first
+// frame, which comes alone, and then for every eight.
+export async function streamClip(url, more) {
   const answer = await fetch(url);
   if (!answer.ok) throw new Error(`${url}: ${answer.status}`);
   const reader = answer.body.pipeThrough(new DecompressionStream("gzip")).getReader();
   const frames = new Map();
-  const [head, record] = [4, 4 + FRAME];
-  let bytes = new Uint8Array(head);
-  let [filled, count] = [0, 0];
+  let bytes = new Uint8Array(4);
+  let [filled, count, group] = [0, 0, 0];
   for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
@@ -31,30 +42,49 @@ export async function streamClip(url, first) {
       filled += part.length;
       from += part.length;
       if (filled < bytes.length) break;
-      const number = new DataView(bytes.buffer).getUint32(0, true);
-      if (!count) count = number;
-      else frames.set(number, bytes.subarray(4));
-      if (frames.size === 1) first(frames);
-      bytes = new Uint8Array(record);
+      if (!count) count = new DataView(bytes.buffer).getUint32(0, true);
+      else {
+        unweave(bytes, group, frames);
+        more(frames);
+      }
+      group = frames.size ? Math.min(8, count - frames.size) : 1;
+      if (!group) break;
+      bytes = new Uint8Array(group * (4 + FRAME));
       filled = 0;
     }
   }
-  if (frames.size !== count) throw new Error(`${url}: ${frames.size} of ${count} frames`);
+  if (!count || frames.size !== count) throw new Error(`${url}: ${frames.size} of ${count} frames`);
   return frames;
 }
 
-export async function loadClip(url, control) {
-  const bytes = await unzip(fetch(url));
+// The same column of neighbouring frames lies side by side, because that packs smaller.
+function unweave(bytes, many, frames) {
+  const view = new DataView(bytes.buffer);
+  const pixels = many * (4 + COLOURS);
+  for (let place = 0; place < many; place++) {
+    const frame = new Uint8Array(FRAME);
+    frame.set(bytes.subarray(many * 4 + place * COLOURS, many * 4 + (place + 1) * COLOURS));
+    for (let column = 0; column < WIDTH; column++) {
+      let from = pixels + (column * many + place) * HEIGHT;
+      for (let to = COLOURS + column; to < FRAME; to += WIDTH) frame[to] = bytes[from++];
+    }
+    frames.set(view.getUint32(place * 4, true), frame);
+  }
+}
+
+// `whole` is the undamaged recording, or the promise of it.
+export async function loadClip(url, whole) {
+  const [bytes, control] = await Promise.all([unzip(fetch(url)), whole]);
   const view = new DataView(bytes.buffer);
   const frames = new Map();
   for (let index = 0, count = view.getUint32(0, true); index < count; index++) {
     const at = 4 + index * (4 + FRAME);
     const tic = view.getUint32(at, true);
     const frame = bytes.subarray(at + 4, at + 4 + FRAME);
-    const whole = control?.get(tic);
-    if (whole) {
+    const calm = control.get(tic);
+    if (calm) {
       // Four bytes at a time: every frame starts on a multiple of four.
-      const [mine, theirs] = [frame, whole].map((part) => new Uint32Array(part.buffer, part.byteOffset, FRAME / 4));
+      const [mine, theirs] = [frame, calm].map((part) => new Uint32Array(part.buffer, part.byteOffset, FRAME / 4));
       for (let word = 0; word < mine.length; word++) mine[word] ^= theirs[word];
     }
     frames.set(tic, frame);
@@ -111,23 +141,34 @@ export function draw(target, frame, tint, against) {
   target.pen.putImageData(target.image, 0, 0);
 }
 
-// One sheet with the last picture of every copy that changed, written in one go.
+// One sheet with the last picture of every copy that changed, written in one go. Many ended on
+// the same picture, and the file holds each once: the numbers of the pictures come first.
 export async function loadWall(answer, tints) {
   const bytes = await unzip(answer);
+  const numbers = new Uint16Array(bytes.buffer, 0, tints.length);
   const record = COLOURS + TILE.width * TILE.height;
-  const across = Math.max(1, Math.ceil(Math.sqrt(tints.length)));
-  const { canvas: sheet, pen, image } = screen(across * TILE.width, Math.max(1, Math.ceil(tints.length / across)) * TILE.height);
+  // A picture in one tint is on the sheet once too.
+  const drawn = new Map();
+  const names = new Map();
+  const keys = tints.map((tint, index) => {
+    const key = `${numbers[index]} ${names.get(tint) ?? names.set(tint, names.size).get(tint)}`;
+    if (!drawn.has(key)) drawn.set(key, { number: numbers[index], tint });
+    return key;
+  });
+  const across = Math.max(1, Math.ceil(Math.sqrt(drawn.size)));
+  const { canvas: sheet, pen, image } = screen(across * TILE.width, Math.max(1, Math.ceil(drawn.size / across)) * TILE.height);
   const out = new Uint32Array(image.data.buffer);
-  const places = tints.map((tint, index) => {
-    const mixed = colours(bytes.subarray(index * record, index * record + COLOURS), tint);
+  [...drawn.values()].forEach((tile, index) => {
+    const start = tints.length * 2 + tile.number * record;
+    const mixed = colours(bytes.subarray(start, start + COLOURS), tile.tint);
     const [left, top] = [(index % across) * TILE.width, Math.floor(index / across) * TILE.height];
-    let from = index * record + COLOURS;
+    let from = start + COLOURS;
     for (let row = 0; row < TILE.height; row++) {
       let to = (top + row) * sheet.width + left;
       for (let column = 0; column < TILE.width; column++) out[to++] = mixed[bytes[from++]];
     }
-    return [left, top, TILE.width, TILE.height];
+    tile.place = [left, top, TILE.width, TILE.height];
   });
   pen.putImageData(image, 0, 0);
-  return { sheet, places };
+  return { sheet, places: keys.map((key) => drawn.get(key).place) };
 }

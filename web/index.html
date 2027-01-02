@@ -7,14 +7,15 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 3 3'%3E%3Cpath fill='%236b6fa8' d='M0 0h3v3H0z'/%3E%3Cpath fill='%23f0317b' d='M1 0h1v1H1z'/%3E%3Cpath fill='%2352c0ff' d='M2 1h1v1H2z'/%3E%3Cpath fill='%23ff7a1a' d='M0 2h1v1H0z'/%3E%3C/svg%3E">
 <meta name="description" content="A wall of copies of one running computer. Each has a different page of its memory wrecked at the same instant.">
 <meta name="twitter:creator" content="@TanayVasishtha">
+<link rel="modulepreload" href="app.js">
 <link rel="modulepreload" href="clips.js">
 <link rel="preload" href="fonts/familjen-grotesk.woff2" as="font" type="font/woff2" crossorigin>
 <script>
   // Asked for before the page's code has arrived.
   const asked = new URLSearchParams(location.search);
   const from = asked.has("fixed") ? "fixed/" : asked.has("bank") ? "bank/" : "data/";
-  for (const file of ["map.json", "clips/control.gz", "clips/wall.gz"])
-    document.head.append(Object.assign(document.createElement("link"), { rel: "preload", as: "fetch", crossOrigin: "anonymous", href: from + file }));
+  for (const [file, fetchPriority] of [["map.json", "high"], ["clips/tiles.gz", "high"], ["clips/whole.gz", "low"]])
+    document.head.append(Object.assign(document.createElement("link"), { rel: "preload", as: "fetch", crossOrigin: "anonymous", fetchPriority, href: from + file }));
 </script>
 <link rel="stylesheet" href="style.css">
 

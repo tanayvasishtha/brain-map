@@ -66,7 +66,7 @@ def main():
     (out / "clips").mkdir(parents=True, exist_ok=True)
     control, _, _, spots = run(guest, wad)
     spots = spots[:: max(1, len(spots) // MOST)][:MOST]
-    (out / "clips/control.gz").write_bytes(clips.pack(control, {}))
+    (out / "clips/whole.gz").write_bytes(clips.weave(control))
 
     def one(numbered):
         index, spot = numbered
@@ -83,7 +83,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(3) as pool:
         done = list(pool.map(one, enumerate(spots)))
     rows = [row for row, _ in done]
-    (out / "clips/wall.gz").write_bytes(clips.wall([last for row, last in done if row["outcome"] != "same"]))
+    (out / "clips/tiles.gz").write_bytes(clips.wall([last for row, last in done if row["outcome"] != "same"]))
     (out / "map.json").write_text(json.dumps({"sample": True, "memory": len(rows) * BLOCK, "block": BLOCK, "damage": DAMAGE, "run_ms": 2000, "touched": [], "blocks": rows}))
     print(len(rows), {kind: sum(row["outcome"] == kind for row in rows) for kind in ("same", "picture", "game")})
 

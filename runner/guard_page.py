@@ -26,7 +26,7 @@ def main(made: pathlib.Path, out: pathlib.Path, first: int | None) -> None:
         for name in ("without", "with"):
             if page[name] != "same":
                 shutil.copy(made / "clips" / f"{page['block']}-{name}.gz", out / "clips")
-    shutil.copy(made / "clips" / "control.gz", out / "clips")
+    shutil.copy(made / "clips" / "whole.gz", out / "clips")
     pages = [{key: page[key] for key in ("block", "held", "without", "with", "after_us")} | ({"filmed": True} if page["block"] in blocks else {}) | ({"first": True} if page["block"] == first else {}) for page in found["pages"]]
     (out / "guard.json").write_text(json.dumps({"undamaged": found["undamaged"], "pages": pages}, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
 

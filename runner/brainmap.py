@@ -206,7 +206,7 @@ def by_owner(state: dict, results: list[dict]) -> dict:
 
 def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: list[int], out: pathlib.Path) -> None:
     (out / "clips").mkdir(parents=True, exist_ok=True)
-    (out / "clips" / "control.gz").write_bytes(clips.pack(frames, {}))
+    (out / "clips" / "whole.gz").write_bytes(clips.weave(frames))
     rows, last = [], []
     for one in sorted(results, key=lambda one: one["block"]):
         report = one["report"]
@@ -237,7 +237,7 @@ def save(state: dict, results: list[dict], frames: dict[int, bytes], touched: li
             if "names" in row["off"] and (who := classify.changed_name(one["clip"][last_tic])):
                 row["who"] = who
         rows.append(row)
-    (out / "clips" / "wall.gz").write_bytes(clips.wall(last))
+    (out / "clips" / "tiles.gz").write_bytes(clips.wall(last))
     page = {
         "sample": False, "program": state["program"], "places": state["places"], "memory": MEMORY, "used": len(touched), "damage": state["damage"], "run_ms": RUN_MS, "blocks": rows,
     }
@@ -322,7 +322,7 @@ def guarded(state: dict, touched: list[int], chosen: list[int], frames: dict[int
         part["hurt"] += row["without"] != classify.SAME
         part["hurt_with_guard"] += row["with"] != classify.SAME
     (out / "clips").mkdir(parents=True, exist_ok=True)
-    (out / "clips" / "control.gz").write_bytes(clips.pack(frames, {}))
+    (out / "clips" / "whole.gz").write_bytes(clips.weave(frames))
     for row in rows:
         for name, ran in (("without", without), ("with", with_guard)):
             if row[name] != classify.SAME:  # the others drew what the control drew

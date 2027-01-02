@@ -1,5 +1,5 @@
 // Two copies of one computer with the same page wrecked, one of them guarded, and what became of every page tried both ways.
-import { HEIGHT, WIDTH, draw, loadClip, screen } from "./clips.js";
+import { HEIGHT, WIDTH, draw, loadClip, patient, screen, streamClip } from "./clips.js";
 
 const $ = (id) => document.getElementById(id);
 const ENDS = {
@@ -17,11 +17,17 @@ const pen = canvas.getContext("2d");
 const many = (value) => value.toLocaleString("en");
 
 let pages; // every page tried, in the order of its address
-let control; // what an undamaged copy drew
+let control = new Map(); // what an undamaged copy drew, as far as it has arrived
+let arrived; // the promise of all of it
+let filling = true;
+let wanted; // the page asked for last, which may still be on its way
 let chosen; // the page on the two screens
 let began = 0;
-let squares = { left: [], above: 0, cell: 1, columns: 1 };
-const clips = new Map();
+let squares = { left: [], above: [], cell: 1, columns: 1 };
+let drawn = ""; // what the canvas shows, so that the same is not drawn twice
+const clips = new Map(); // the recordings used last: each takes up to 4.5 MB
+const KEPT = 12;
+const slow = matchMedia("(prefers-reduced-motion: reduce)");
 const sides = [
   { name: "Without the guard", end: (page) => page.without, screen: screen() },
   { name: "With the guard", end: (page) => (page.with === "same" && page.without !== "same" ? "saved" : page.with), screen: screen() },
@@ -44,9 +50,43 @@ function at(frames, tic) {
   return newest;
 }
 
+// The squares stay as they are until the window changes: drawn once, and then copied.
+const layer = new OffscreenCanvas(1, 1);
+let layered = "";
+function drawSquares({ columns, cell, gap, below, left, above, scale }) {
+  const key = [canvas.width, canvas.height, columns, cell, ...left, ...above, below].join();
+  if (key === layered) return;
+  layered = key;
+  Object.assign(layer, { width: canvas.width, height: canvas.height });
+  const ink = layer.getContext("2d");
+  ink.setTransform(scale, 0, 0, scale, 0, 0);
+  sides.forEach((side, index) => pages.forEach((page, square) => {
+    const kind = side.end(page);
+    ink.globalAlpha = kind === "same" ? 0.55 : 1;
+    ink.fillStyle = ENDS[kind].mark;
+    ink.fillRect(left[index] + (square % columns) * cell, above[index] + Math.floor(square / columns) * cell, cell - gap, cell - gap);
+  }));
+}
+
+/** The tic both copies are at. */
+function ticAt(now) {
+  const tics = [...control.keys()];
+  const [first, last] = [tics[0], tics.at(-1)];
+  if (slow.matches) return last;
+  const length = ((last - first) / TICS) * 1000 + HOLD;
+  const since = Math.max(0, now - began);
+  return Math.min(last, first + Math.floor(((filling ? since : since % length) / 1000) * TICS));
+}
+
+const clipOf = (page, index) => clips.get(`${page.block}-${index ? "with" : "without"}`);
+
 function paint(now) {
   const scale = devicePixelRatio || 1;
   const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+  const tic = ticAt(now);
+  const key = [width, height, scale, tic, chosen.block, clips.size, document.fonts.status].join();
+  if (key === drawn) return;
+  drawn = key;
   if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
     canvas.width = Math.round(width * scale);
     canvas.height = Math.round(height * scale);
@@ -68,33 +108,31 @@ function paint(now) {
     if (fits > cell) [columns, cell] = [tried, fits];
   }
   const gap = Math.max(0.5, cell * 0.12);
-  squares = { left: [], above: [], cell, columns };
-  const tics = [...control.keys()];
-  const length = ((tics.at(-1) - tics[0]) / TICS) * 1000 + HOLD;
-  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  const tic = still ? tics.at(-1) : tics[0] + Math.floor((((now - began) % length) / 1000) * TICS);
+  const sideLeft = (index) => edge + (stacked ? 0 : index * (wide + edge));
+  const sideTop = (index) => edge + (stacked ? index * (high + edge) : 0);
+  squares = { left: [0, 1].map(sideLeft), above: [0, 1].map((index) => sideTop(index) + below), cell, columns };
+  drawSquares({ ...squares, gap, below, scale });
+  pen.setTransform(1, 0, 0, 1, 0, 0);
+  pen.drawImage(layer, 0, 0);
+  pen.setTransform(scale, 0, 0, scale, 0, 0);
   sides.forEach((side, index) => {
-    const left = edge + (stacked ? 0 : index * (wide + edge));
-    const above = edge + (stacked ? index * (high + edge) : 0);
-    squares.left.push(left);
-    squares.above.push(above + below);
+    const [left, above] = [sideLeft(index), sideTop(index)];
     const end = side.end(chosen);
-    const hurt = pages.filter((page) => !["same", "saved"].includes(side.end(page))).length;
     pen.textBaseline = "top";
     pen.fillStyle = "#aab0cf";
     pen.font = `600 ${size * 0.66}px "Familjen Grotesk"`;
     pen.fillText(side.name, left, above);
     pen.textAlign = "right";
-    pen.fillText(`${many(hurt)} of ${many(pages.length)} copies hurt`, left + wide, above + size * 1.35);
+    pen.fillText(`${many(side.hurt)} of ${many(pages.length)} copies hurt`, left + wide, above + size * 1.35);
     pen.textAlign = "left";
-    const frames = ["same", "saved"].includes(end) ? control : clips.get(`${chosen.block}-${index ? "with" : "without"}`);
-    const last = frames.size ? [...frames.keys()].at(-1) : -Infinity;
+    const frames = ["same", "saved"].includes(end) ? control : clipOf(chosen, index);
+    const last = !frames ? Infinity : frames.size ? [...frames.keys()].at(-1) : -Infinity;
     const over = !["same", "saved", "picture"].includes(end) && tic > last + 2;
-    pen.fillStyle = end === "picture" || over ? ENDS[end].mark : "#fff";
+    pen.fillStyle = frames && (end === "picture" || over) ? ENDS[end].mark : "#fff";
     pen.font = `700 ${size * 1.2}px "Familjen Grotesk"`;
-    pen.fillText(end === "picture" || over || end === "saved" ? ENDS[end].says : "Playing", left, above + size * 0.95);
+    pen.fillText(!frames ? "Loading" : end === "picture" || over || end === "saved" ? ENDS[end].says : "Playing", left, above + size * 0.95);
     const middle = left + (wide - shown) / 2;
-    const frame = at(frames, tic);
+    const frame = frames && at(frames, tic);
     pen.fillStyle = "#06070f";
     pen.fillRect(middle, above + top, shown, shown / 1.6);
     if (frame) {
@@ -108,13 +146,6 @@ function paint(now) {
       pen.lineWidth = 3;
       pen.strokeRect(middle + 1.5, above + top + 1.5, shown - 3, shown / 1.6 - 3);
     }
-    pages.forEach((page, square) => {
-      const kind = side.end(page);
-      pen.globalAlpha = kind === "same" ? 0.55 : 1;
-      pen.fillStyle = ENDS[kind].mark;
-      pen.fillRect(left + (square % columns) * cell, above + below + Math.floor(square / columns) * cell, cell - gap, cell - gap);
-    });
-    pen.globalAlpha = 1;
     const here = pages.indexOf(chosen);
     pen.strokeStyle = "#fff";
     pen.lineWidth = 2;
@@ -122,23 +153,39 @@ function paint(now) {
   });
 }
 
+/** The recordings of both copies, where they differ from the undamaged one. */
+async function fetchClips(page) {
+  await Promise.all([["without", page.without], ["with", page.with]].map(async ([name, end]) => {
+    const key = `${page.block}-${name}`;
+    if (end === "same") return;
+    const clip = clips.get(key) ?? (await patient(() => loadClip(`guard/clips/${key}.gz`, arrived)));
+    clips.delete(key);
+    clips.set(key, clip); // the newest is last
+  }));
+  const shown = (key) => [chosen, wanted, page].some((one) => one && key.startsWith(`${one.block}-`));
+  for (const key of [...clips.keys()]) if (clips.size > KEPT && !shown(key)) clips.delete(key);
+}
+
 async function show(page) {
+  wanted = page;
   canvas.setAttribute("aria-busy", "true");
   try {
-    for (const [name, end] of [["without", page.without], ["with", page.with]]) {
-      const key = `${page.block}-${name}`;
-      if (end !== "same" && !clips.has(key)) clips.set(key, await loadClip(`guard/clips/${key}.gz`, control));
-    }
+    await fetchClips(page);
   } catch {
+    if (wanted !== page) return;
+    wanted = chosen;
+    canvas.setAttribute("aria-busy", "false");
     $("intro").textContent = "That recording did not load. Try another.";
     return;
-  } finally {
-    canvas.setAttribute("aria-busy", "false");
   }
+  if (wanted !== page) return; // another was asked for meanwhile
+  canvas.setAttribute("aria-busy", "false");
   chosen = page;
   began = performance.now();
+  drawn = "";
   $("intro").textContent = story(page);
   history.replaceState(null, "", `#${page.block}`);
+  fetchClips(beside(1)).catch(() => {}); // the button is likely to be pressed next
 }
 
 function frame(now) {
@@ -146,10 +193,11 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
-function next(move) {
+function beside(move) {
   const filmed = pages.filter((page) => page.filmed);
-  show(filmed[(filmed.indexOf(chosen) + move + filmed.length) % filmed.length]);
+  return filmed[(filmed.indexOf(wanted) + move + filmed.length) % filmed.length];
 }
+const next = (move) => show(beside(move));
 
 /** The filmed page nearest to a point, if there is one close by. */
 function near({ offsetX, offsetY }) {
@@ -166,16 +214,25 @@ function near({ offsetX, offsetY }) {
 }
 
 async function start() {
+  const named = (hash) => pages.find((page) => page.filmed && `#${page.block}` === hash);
   try {
-    const [found, drawn] = await Promise.all([fetch("guard/guard.json").then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.status)))), loadClip("guard/clips/control.gz")]);
-    [pages, control] = [found.pages, drawn];
+    let told;
+    const first = new Promise((done) => (told = done));
+    arrived = patient(() => streamClip("guard/clips/whole.gz", (some) => told((control = some))));
+    arrived.catch(() => {}).then(() => (filling = false));
+    const get = () => fetch("guard/guard.json").then((answer) => (answer.ok ? answer.json() : Promise.reject(new Error(answer.status))));
+    const [found] = await Promise.all([patient(get), Promise.race([first, arrived])]);
+    pages = found.pages;
   } catch {
     $("intro").textContent = "The recordings did not load. Reload the page to try again.";
     return;
   }
-  await Promise.race([document.fonts.ready, new Promise((done) => setTimeout(done, 1500))]);
-  const named = (hash) => pages.find((page) => page.filmed && `#${page.block}` === hash);
-  await show(named(location.hash) ?? pages.find((page) => page.first) ?? pages.find((page) => page.filmed));
+  for (const side of sides) side.hurt = pages.filter((page) => !["same", "saved"].includes(side.end(page))).length;
+  // The squares and the undamaged game show at once, and the damaged one joins when it is here.
+  chosen = named(location.hash) ?? pages.find((page) => page.first) ?? pages.find((page) => page.filmed);
+  began = performance.now();
+  $("intro").textContent = story(chosen);
+  show(chosen);
   addEventListener("hashchange", () => named(location.hash) && show(named(location.hash)));
   $("break").disabled = false;
   $("break").addEventListener("click", () => next(1));

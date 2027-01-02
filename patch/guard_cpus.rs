@@ -21,6 +21,8 @@ const LEFT: [&str; 3] = ["irq_exits", "io_exits", "mmio_exits"];
 struct Cpu {
     stats: File,
     left: Vec<u64>,
+    /// 0 until the processor has left the machine once.
+    exits: Option<u64>,
     /// Not 0 while the processor sleeps, and then its queue is empty.
     asleep: Option<u64>,
 }
@@ -42,7 +44,7 @@ impl Cpu {
         let mut header = [0; 24];
         stats.read_exact_at(&mut header, 0)?;
         let [names, count, described, data] = [4, 8, 16, 20].map(|at| number(&header, at));
-        let mut cpu = Self { stats, left: Vec::new(), asleep: None };
+        let mut cpu = Self { stats, left: Vec::new(), exits: None, asleep: None };
         // struct kvm_stats_desc: flags, exponent and size, offset, bucket_size, then the name.
         let long = 16 + u64::from(names);
         let mut one = vec![0; long as usize];
@@ -52,6 +54,8 @@ impl Cpu {
             let place = u64::from(data) + u64::from(number(&one, 8));
             if LEFT.iter().any(|left| left.as_bytes() == name) {
                 cpu.left.push(place);
+            } else if name == b"exits" {
+                cpu.exits = Some(place);
             } else if name == b"blocking" {
                 cpu.asleep = Some(place);
             }
@@ -60,18 +64,20 @@ impl Cpu {
         Ok(cpu)
     }
 
-    fn read(&self, at: u64) -> u64 {
+    fn read(&self, at: u64) -> Option<u64> {
         let mut eight = [0; 8];
-        self.stats.read_exact_at(&mut eight, at).map_or(0, |()| u64::from_ne_bytes(eight))
+        self.stats.read_exact_at(&mut eight, at).ok().map(|()| u64::from_ne_bytes(eight))
     }
 
     fn left(&self) -> u64 {
-        self.left.iter().fold(0, |sum, at| sum.wrapping_add(self.read(*at)))
+        self.left.iter().fold(0, |sum, at| sum.wrapping_add(self.read(*at).unwrap_or(0)))
     }
 }
 
 impl Cpus {
     pub fn of<'a>(vcpus: impl IntoIterator<Item = &'a VcpuFd>) -> anyhow::Result<Self> {
+        // SAFETY: takes only numbers. Where it is refused, a processor leaves when it next has to.
+        unsafe { libc::syscall(libc::SYS_membarrier, libc::MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED, 0, 0) };
         vcpus.into_iter().map(Cpu::of).collect::<anyhow::Result<_>>().context("the guard cannot tell when the log of writes is complete").map(Self)
     }
 
@@ -80,8 +86,19 @@ impl Cpus {
         self.0.iter().map(Cpu::left).collect()
     }
 
-    /// Whether each processor emptied its queue since `before`.
+    /// Makes each processor that is in the machine leave it for a moment: the
+    /// kernel interrupts every thread of this program that is running.
+    pub fn interrupt(&self) {
+        // SAFETY: takes only numbers.
+        unsafe { libc::syscall(libc::SYS_membarrier, libc::MEMBARRIER_CMD_PRIVATE_EXPEDITED, 0, 0) };
+    }
+
+    /// Whether each processor emptied its queue since `before`, or sleeps, or
+    /// never ran: one that was in the machine when it was interrupted has
+    /// left it by now. To be asked a little after `interrupt`.
     pub fn emptied(&self, before: &[u64]) -> bool {
-        self.0.iter().zip(before).all(|(cpu, before)| cpu.asleep.is_some_and(|at| cpu.read(at) != 0) || cpu.left() != *before)
+        self.0.iter().zip(before).all(|(cpu, before)| {
+            cpu.left() != *before || cpu.asleep.is_some_and(|at| cpu.read(at) == Some(1)) || cpu.exits.is_some_and(|at| cpu.read(at) == Some(0))
+        })
     }
 }

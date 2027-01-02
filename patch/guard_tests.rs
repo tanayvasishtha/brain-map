@@ -290,6 +290,7 @@ fn a_device_busy_elsewhere_hides_no_damage() {
     let machine = Machine::start(device());
     descriptor(&machine, TABLE, 0x5000, 4096, WRITABLE);
     descriptor(&machine, TABLE + 16, LEFT, 4096, 0); // it may only read this one
+    std::thread::sleep(Duration::from_millis(20)); // a request from before the guard's first look would be in doubt
     machine.guest.write_obj(5u64, GuestAddress(LEFT)).unwrap();
     for turn in 0..2000u16 {
         publish(&machine, turn % 2);

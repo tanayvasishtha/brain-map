@@ -20,9 +20,14 @@ jobs:
       - run: cc ${{ matrix.build }} -pthread diskcheck/diskcheck.c -o built && python3 tests/test_diskcheck.py built
   patch:
     runs-on: ubuntu-26.04
+    strategy: # processors log writes in different ways, and which one a job gets is chance
+      fail-fast: false
+      matrix:
+        server: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq clang protobuf-compiler
           sudo chmod 666 /dev/kvm
+          lscpu | grep Model; grep . /sys/module/kvm_*/parameters/{pml,enable_apicv,avic} 2>/dev/null || true
           infra/build.sh test

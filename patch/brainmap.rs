@@ -299,7 +299,7 @@ impl Watch {
         writeln!(text, "message {hex}")?;
         if let Some(told) = &self.told {
             let told = told.lock().unwrap_or_else(PoisonError::into_inner).clone();
-            writeln!(text, "guard {} {} {}", told.guarded, told.passes, told.unsure)?;
+            writeln!(text, "guard {} {} {} {} {}", told.guarded, told.passes, told.unsure, told.late, told.put_off)?;
             for (at, when) in told.mended.iter().take(1000) {
                 writeln!(text, "mended {at} {}", when.as_micros())?;
             }

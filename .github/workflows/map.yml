@@ -54,7 +54,7 @@ jobs:
             build/freedoom1.wad
           key: build-${{ hashFiles('patch/*', 'guest/*', 'infra/build.sh') }}
       - name: What this server is
-        run: uname -r; nproc; free -g; df -h /; ls -l /dev/kvm; lscpu | grep Model
+        run: uname -r; nproc; free -g; df -h /; ls -l /dev/kvm; lscpu | grep Model; grep . /sys/module/kvm_*/parameters/{pml,enable_apicv,avic} 2>/dev/null || true
       - name: Install virtax
         run: infra/up.sh build/virtax-vmm
       - name: Capture the source machine

@@ -34,6 +34,8 @@ struct Machine {
     guard: Option<Guard>,
     others: Fake,
     stop: Arc<AtomicBool>,
+    /// Keeps the processor from running, as a busy server may.
+    held: Arc<AtomicBool>,
     runs: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -67,14 +69,19 @@ impl Machine {
         let ready = prepare(&vm, &guest, Cpus::of([&cpu]).unwrap(), others.clone(), hot, Duration::from_micros(100));
         let told = Arc::clone(&ready.told);
         let stop = Arc::new(AtomicBool::new(false));
-        let (ended, memory) = (Arc::clone(&stop), guest.clone());
+        let held = Arc::new(AtomicBool::new(false));
+        let (ended, waits, memory) = (Arc::clone(&stop), Arc::clone(&held), guest.clone());
         let runs = std::thread::spawn(move || {
             let _memory = memory;
             while !ended.load(Ordering::Relaxed) {
+                if waits.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_micros(100));
+                    continue;
+                }
                 assert!(matches!(cpu.run().unwrap(), VcpuExit::IoOut(0x80, _)));
             }
         });
-        Self { guest, told, guard: Some(ready.start().unwrap()), others, stop, runs: Some(runs) }
+        Self { guest, told, guard: Some(ready.start().unwrap()), others, stop, held, runs: Some(runs) }
     }
 
     fn number(&self, at: u64) -> u64 {
@@ -318,6 +325,31 @@ fn what_changed_over_a_pause_is_left_alone() {
     drop(state);
     std::thread::sleep(Duration::from_millis(100));
     assert_eq!((machine.number(LEFT), machine.mended().len()), (5, 0));
+}
+
+#[test]
+fn a_change_that_was_put_off_is_still_judged_by_all_that_happened() {
+    for paused in [true, false] {
+        let machine = Machine::start(Fake::default());
+        std::thread::sleep(Duration::from_millis(20));
+        machine.held.store(true, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(5));
+        lock(&machine.others.0).2 = paused;
+        std::thread::sleep(Duration::from_millis(20));
+        machine.guest.write_obj(5u64, GuestAddress(LEFT)).unwrap();
+        if paused {
+            let mut state = lock(&machine.others.0);
+            (state.1, state.2) = (1, false);
+        }
+        std::thread::sleep(Duration::from_millis(50));
+        // The processor did not run, so nobody can say yet that it wrote nothing.
+        assert_eq!((machine.number(LEFT), machine.mended().len()), (5, 0));
+        assert!(lock(&machine.told).put_off > 1);
+        machine.held.store(false, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(100));
+        let (right, mended) = if paused { (5, 0) } else { (LEFT * 0x0101_0101, 1) };
+        assert_eq!((machine.number(LEFT), machine.mended().len()), (right, mended), "paused: {paused}");
+    }
 }
 
 #[test]

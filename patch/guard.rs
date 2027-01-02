@@ -25,6 +25,7 @@
 //! passes, in microseconds. `/run/brainmap/hot` may name pages to look at
 //! first, as frame numbers.
 
+use std::collections::HashMap;
 use std::fs;
 use std::os::fd::AsRawFd;
 use std::path::Path;
@@ -158,6 +159,8 @@ struct Worker<O> {
     copies: Vec<Option<Copy>>,
     /// Pages let go of, with what they held when their log was last cleared.
     loose: Vec<(usize, Option<Copy>)>,
+    /// Pages whose change was put off, with the last moment before which they were right.
+    early: HashMap<usize, Option<Moment>>,
     hot: Round,
     rest: Round,
     told: Arc<Mutex<Told>>,
@@ -265,6 +268,7 @@ impl<O: Others> Worker<O> {
             slots,
             copies: (0..first).map(|_| None).collect(),
             loose: Vec::new(),
+            early: HashMap::new(),
             hot: Round::of(Vec::new()),
             rest: Round::of(Vec::new()),
             told: Arc::default(),
@@ -360,7 +364,7 @@ impl<O: Others> Worker<O> {
         let (all, part) = (hot.pages.len(), rest.pages.len().div_ceil(PARTS));
         self.look(&mut hot, all);
         self.look(&mut rest, part);
-        let oldest = [&hot, &rest].iter().filter_map(|round| round.before).map(|before| before.look).min();
+        let oldest = [hot.before, rest.before].into_iter().chain(self.early.values().copied()).flatten().map(|before| before.look).min();
         self.rings.forget(oldest.unwrap_or(0));
         (self.hot, self.rest) = (hot, rest);
         lock(&self.told).passes += 1;
@@ -377,10 +381,15 @@ impl<O: Others> Worker<O> {
             let page = round.pages[round.at];
             round.at = (round.at + 1) % round.pages.len();
             if let Some(copy) = self.copies[page].take() {
+                // What happened since it was last right counts, and not only since it was last looked at.
+                let before = self.early.remove(&page).unwrap_or(round.before);
                 let verdict = match self.same(page, &copy) {
                     true => Verdict::Right,
-                    false => self.settle(page, &copy, round.before),
+                    false => self.settle(page, &copy, before),
                 };
+                if verdict == Verdict::Early {
+                    self.early.insert(page, before);
+                }
                 match verdict {
                     Verdict::Right | Verdict::Early => self.copies[page] = Some(copy),
                     Verdict::Written | Verdict::Unsure => {
